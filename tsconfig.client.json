@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "Node10",
+    "lib": ["DOM", "DOM.Iterable", "ES2022"],
+    "jsx": "react-jsx",
+    "types": [],
+    "rootDir": "./client",
+    "outDir": "./.client-build",
+    "noEmit": false,
+    "declaration": false,
+    "sourceMap": false,
+    "strict": false,
+    "noImplicitAny": false,
+    "removeComments": true,
+    "importsNotUsedAsValues": "remove",
+    "preserveConstEnums": false,
+    "isolatedModules": false,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "allowJs": false
+  },
+  "include": ["client/**/*.ts", "client/**/*.tsx"],
+  "exclude": ["node_modules", "dist", "vendor", "web", "test", "tools", ".client-build"]
+}

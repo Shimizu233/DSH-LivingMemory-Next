@@ -1,0 +1,911 @@
+'use strict';
+/**
+ * dsh-livingmemory — 宿主插件入口。
+ *
+ * 提供本地长期记忆、混合召回、记忆工具、原生设置与 Web 看板。
+ *
+ * ── 服务作用域 ───────────────────────────────────────────────
+ *   · `tools` 是 **agent 作用域**服务。根作用域写 `inject: ['tools']` 会永远等不到，
+ *     该 entry 停在 loading → "1 entry did not activate" 直接中止整个 boot。
+ *     → 工具改在 `agent/created` 里用 `agent.ctx.tools` 注册，disposer 由 agent.ctx
+ *       的 effect 持有（插件自己的 effect 也存一份，卸载时一并释放）。
+ *   · `systemPrompt` 在根作用域可用（web / headless 都有）→ 唯一硬依赖。
+ *   · `credentials`、`webServer` 因 profile 而异 → `ctx.inject([...], cb)` 可选注入；
+ *     缺失时插件照常激活，对应能力静默关闭。
+ *   · 未声明 inject 的服务不要通过 `ctx.get()` / `ctx.reflect.get()` 兜底；
+ *     可选能力统一使用 `ctx.inject([...], callback)`。
+ *
+ * 功能：自动召回注入（agent/pre-step）、对话采集（session/event）、记忆工具、
+ * 生命周期巡检、看板（webServer 可选注入）。
+ */
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const z = require('@deepseek-ai/schemastery');
+const { resolveConfig } = require('./src/config');
+const dbmod = require('./src/db');
+const {
+  formatRecallBlock,
+  InjectLedger,
+  pickUserInputs,
+  textOf,
+  makeContextMessage,
+} = require('./src/inject');
+const { toFtsQuery, tokenizeQuery, tokenizeForIndex } = require('./src/jieba');
+const atom = require('./src/atom');
+
+const name = 'dsh-livingmemory';
+
+const text = (fallback, edit = false) => {
+  const schema = z.string().default(fallback);
+  return edit ? schema.volatile() : schema;
+};
+const number = (fallback, edit = false, integer = false, min = 0, max = undefined) => {
+  let schema = z.number().min(min);
+  if (max !== undefined) schema = schema.max(max);
+  if (integer) schema = schema.step(1);
+  schema = schema.default(fallback);
+  return edit ? schema.volatile() : schema;
+};
+const bool = (fallback, edit = false) => {
+  const schema = z.boolean().default(fallback);
+  return edit ? schema.volatile() : schema;
+};
+const object = (fallback, edit = false) => {
+  const schema = z.object({}).default(fallback);
+  return edit ? schema.volatile() : schema;
+};
+
+/** DSH 配置 schema：设置页仅可编辑 volatile 字段，旧配置的未知键继续透传。 */
+const Config = z.object({
+  dataDir: text(''), dbPath: text(''), role: text('host'),
+  autoRecall: bool(true, true), capture: bool(true, true), debug: bool(false, true),
+  recallTopK: number(12, true, true, 1, 50), recallTokenBudget: number(1200, true, true, 100, 12000),
+  recallMinScore: number(0.15, true, false, 0, 1), recallDedupTurns: number(3, false, true, 0, 100),
+  recallScope: text('session-first', true), injectSource: text('livingmemory'),
+  extractTriggerTurns: number(20, true, true, 1, 500), extractMaxMessages: number(80, true, true, 1, 1000),
+  extractMaxBufferChars: number(12000), extractOnCompaction: bool(true), atomMaxChars: number(60),
+  extractTimeoutMs: number(120000, true, true, 1000, 600000), extractWatchdogMs: number(180000),
+  catchUpOnStart: bool(true), catchUpDelayMs: number(15000),
+  llmRoute: text('fixed', true), llmProvider: text('openai-compatible', true),
+  llmBaseUrl: text('https://api.deepseek.com/v1', true), llmModel: text('deepseek-chat', true),
+  llmReasoningEffort: text('', true), llmApiKeyRef: text('DEEPSEEK_API_KEY', true).role('credential-ref'),
+  llmTemperature: number(0.2, true, false, 0, 2), llmMaxTokens: number(4096, true, true, 1, 128000),
+  llmExtraBody: object({}, true),
+  embedding: z.union([z.string(), z.boolean()]).default('full').volatile(),
+  embeddingBaseUrl: text('https://api.siliconflow.cn/v1', true), embeddingModel: text('BAAI/bge-m3', true),
+  embeddingDim: number(1024), embeddingApiKeyRef: text('LM_EMBED_KEY', true).role('credential-ref'),
+  embeddingBatch: number(16, true, true, 1, 128), embeddingTimeoutMs: number(30000, true, true, 100, 120000),
+  rerank: bool(true, true), rerankBaseUrl: text('https://api.siliconflow.cn/v1', true),
+  rerankModel: text('BAAI/bge-reranker-v2-m3', true), rerankApiKeyRef: text('LM_RERANK_KEY', true).role('credential-ref'),
+  rerankTopN: number(20, true, true, 1, 100), rerankCandidateK: number(30, true, true, 2, 200),
+  rerankWeight: number(0.65, true, false, 0, 1), rerankTimeoutMs: number(15000, true, true, 100, 120000),
+  memoryScope: text('global'), persona: text(''), promptOverrides: object({}),
+  userTitle: text('用户', true),
+  decaySweepIntervalMs: number(21600000), patrolEnabled: bool(true), patrolHour: number(3),
+  dormantThreshold: number(0.22), expiredThreshold: number(0.05), reinforcementBoost: number(0.18),
+  accessBoost: number(0.06), dedupeCosine: number(0.92), mergeCosine: number(0.88),
+  consolidateIntervalMs: number(86400000), consolidateScanLimit: number(500),
+  consolidateMaxEdges: number(200), consolidateMinAgeDays: number(0),
+  contradictMinOverlap: number(0.5), contradictMaxGroup: number(80), contradictMaxPairs: number(3000),
+  dashboard: bool(true, true), dashboardBasePath: text('/livingmemory', true),
+  clientTab: bool(true), clientTabLabel: text('记忆', true),
+});
+
+/**
+ * 根作用域硬依赖：**空**。
+ *
+ * 历史教训：任何写在根 inject 里的服务一旦在某个 profile 里到不了，该 entry 就会永久停在
+ * loading，宿主直接判定 "1 entry did not activate" 并挡住整个 web boot。所以本插件
+ * 一个服务都不硬依赖：systemPrompt / credentials / webServer 全部走 ctx.inject 可选注入，
+ * 到齐了就启用对应能力，没到就安静降级。
+ */
+const inject = [];
+
+/**
+ * 激活耗时落盘（诊断用）：宿主日志里看不到 info 级时，这次激活花了多久只能从文件看。
+ * 位置：~/.dsh/dsh-livingmemory/activation.log，超过 512KB 轮转一份 .1。
+ */
+function appendActivationLog(record) {
+  try {
+    const dir = path.join(os.homedir(), '.dsh', 'dsh-livingmemory');
+    const file = path.join(dir, 'activation.log');
+    fs.mkdirSync(dir, { recursive: true });
+    try { if (fs.statSync(file).size > 512 * 1024) fs.renameSync(file, file + '.1'); } catch { /* 首次或轮转失败 */ }
+    fs.appendFileSync(file, JSON.stringify({ t: new Date().toISOString(), ...record }) + '\n', 'utf8');
+  } catch { /* 诊断日志失败绝不影响激活 */ }
+}
+
+/** 工具注册诊断日志：~/.dsh/dsh-livingmemory/tools.log（agent 作用域工具是否重复/缺失）。 */
+function appendToolsLog(record) {
+  try {
+    const dir = path.join(os.homedir(), '.dsh', 'dsh-livingmemory');
+    const file = path.join(dir, 'tools.log');
+    fs.mkdirSync(dir, { recursive: true });
+    try { if (fs.statSync(file).size > 256 * 1024) fs.renameSync(file, file + '.1'); } catch { /* 首次 */ }
+    fs.appendFileSync(file, JSON.stringify({ t: new Date().toISOString(), ...record }) + '\n', 'utf8');
+  } catch { /* 诊断不影响主流程 */ }
+}
+
+/** 抽取链路诊断日志：~/.dsh/dsh-livingmemory/extract.log（512KB 轮转）。 */
+function appendExtractLog(record) {
+  try {
+    const dir = path.join(os.homedir(), '.dsh', 'dsh-livingmemory');
+    const file = path.join(dir, 'extract.log');
+    fs.mkdirSync(dir, { recursive: true });
+    try { if (fs.statSync(file).size > 512 * 1024) fs.renameSync(file, file + '.1'); } catch { /* 首次 */ }
+    fs.appendFileSync(file, JSON.stringify({ t: new Date().toISOString(), ...record }) + '\n', 'utf8');
+  } catch { /* 诊断不影响主流程 */ }
+}
+
+function tryRequire(id) {
+  try { return require(id); } catch (e) { return { __error: e }; }
+}
+
+function apply(ctx, rawConfig = {}) {
+  const cfg = resolveConfig(rawConfig || {});
+  const logger = ctx.logger || console;
+
+  // Cordis 的 logger 方法依赖 this，必须 logger.info(...) 直调（别把方法抽出来）。
+  const log = {
+    debug: (...a) => {
+      if (!cfg.debug) return;
+      if (typeof logger.debug === 'function') logger.debug(...a);
+      else if (typeof logger.info === 'function') logger.info(...a);
+      else console.log(...a);
+    },
+    info: (...a) => { if (typeof logger.info === 'function') logger.info(...a); else console.log(...a); },
+    warn: (...a) => { if (typeof logger.warn === 'function') logger.warn(...a); else console.warn(...a); },
+    error: (...a) => { if (typeof logger.error === 'function') logger.error(...a); else console.error(...a); },
+  };
+  log.debug(`[livingmemory] 配置 role=${cfg.role} dashboard=${String(cfg.dashboard)} base=${String(cfg.dashboardBasePath)}`);
+
+  // ── 数据库 ────────────────────────────────────────────────
+  const tApply = Date.now();
+  let handle;
+  try {
+    handle = dbmod.openDb(cfg.dbPath);
+  } catch (e) {
+    log.error(`[livingmemory] 打开数据库失败，插件停用: ${e?.message || e}`);
+    return;
+  }
+  const db = handle.db;
+  if (typeof ctx.effect === 'function') ctx.effect(() => () => handle.close());
+  const openMs = Date.now() - tApply;
+  log.info(`[livingmemory] db=${cfg.dbPath} role=${cfg.role} openDb=${openMs}ms`);
+
+  let credentialsSvc = null;
+  const agentToolDisposers = new Map(); // agent -> dispose
+
+  /** 可选服务注入：缺服务时插件照常激活，只是对应能力关闭。 */
+  const optionalInject = (deps, fn, label) => {
+    try {
+      if (typeof ctx.inject !== 'function') {
+        log.warn(`[livingmemory] 宿主不支持 ctx.inject，跳过 ${label}`);
+        return;
+      }
+      ctx.inject(deps, fn);
+    } catch (e) {
+      log.warn(`[livingmemory] 可选注入 ${label} 失败: ${e?.message || e}`);
+    }
+  };
+
+  optionalInject(['credentials'], (c) => {
+    credentialsSvc = c.credentials;
+    log.debug('[livingmemory] credentials 已就位');
+    c.effect(() => () => { credentialsSvc = null; });
+  }, 'credentials');
+
+  // 宿主 LLM 服务：会话模式复用当前会话路由，固定模式使用所选 provider+model。
+  // 服务缺失或调用失败时退回兼容直连配置。
+  let llmSvc = null;
+  optionalInject(['llm'], (c) => {
+    llmSvc = c.llm;
+    log.debug('[livingmemory] llm 已就位');
+    c.effect(() => () => { llmSvc = null; });
+  }, 'llm');
+
+  /** 每个会话最近一次请求实际用的路由（来自 request/header 事件）。 */
+  const routeBySession = new Map();
+
+  /**
+   * 会话服务：用来读 `session.requestHeader()`。
+   *
+   * 为什么需要它：`session/event` **只派发新事件，历史不重放**（dsh-session README 明确写着
+   * "entering an independent instance does not replay that history as session/event"）。
+   * 所以「启动补跑」那一刻，重启前写的 request/header 全在日志里、却不在 routeBySession 里，
+   * 抽取只能回退到固定端点。`requestHeader()` 是官方公开 API，把历史 header 折叠成最新值，
+   * 正好补上这一段。拿不到服务/方法就静默跳过（退化成改动前的行为）。
+   */
+  let sessionsSvc = null;
+  optionalInject(['sessions'], (c) => {
+    sessionsSvc = c.sessions;
+    log.debug('[livingmemory] sessions 已就位（可用于读取会话 header）');
+    c.effect(() => () => { sessionsSvc = null; });
+  }, 'sessions');
+
+  /**
+   * 查某个会话当前在用的 provider/model，三层兜底：
+   *   ① 实时事件缓存（最新、免折叠）
+   *   ② `session.requestHeader()` —— 覆盖"事件还没来"但会话已在内存里的情况
+   *   ③ 直接读**会话日志** —— 覆盖"会话根本没被 restore 进内存"（启动补跑就是这种）
+   * 都拿不到返回 null，调用方据此回退固定端点。
+   */
+  function resolveSessionRoute(sid) {
+    const key = String(sid || '');
+    if (!key) return null;
+    const cached = routeBySession.get(key);
+    if (cached && cached.provider && cached.model) return cached;
+
+    // 兜底失败时把"断在哪一环"记进 extract.log —— 这几种原因的处理方式完全不同：
+    //   no-sessions-service   → 注入没成功（作用域问题）
+    //   session-not-in-store  → 会话没进内存（由 ③ 兜住）
+    //   empty-header          → 会话在 store 里但还没有 header 事件
+    //   末尾 +no-header-in-log → 连日志里也没有（该会话从没发过请求）
+    let reason = 'no-sessions-service';
+    try {
+      const svc = sessionsSvc;
+      if (svc && typeof svc.get === 'function') {
+        const sess = svc.get(key);
+        if (!sess) {
+          reason = 'session-not-in-store';
+        } else if (typeof sess.requestHeader !== 'function') {
+          reason = 'no-requestHeader-api';
+        } else {
+          const cfg = sess.requestHeader()?.config;
+          if (cfg && cfg.provider && cfg.model) {
+            const route = { provider: String(cfg.provider), model: String(cfg.model) };
+            routeBySession.set(key, route); // 折叠结果稳定，缓存起来省掉后续开销
+            return route;
+          }
+          reason = 'empty-header';
+        }
+      }
+    } catch (e) {
+      reason = `error:${String(e?.message || e).slice(0, 120)}`;
+    }
+
+    // ③ 日志兜底：会话没进内存也要能拿到路由（补跑场景）
+    try {
+      const sl = mod('sessionlog');
+      if (sl && !sl.__error && typeof sl.readLastRequestHeader === 'function') {
+        const fromLog = sl.readLastRequestHeader(key);
+        if (fromLog && fromLog.provider && fromLog.model) {
+          routeBySession.set(key, fromLog);
+          return fromLog;
+        }
+        reason = `${reason}+no-header-in-log`;
+      } else {
+        reason = `${reason}+sessionlog-unavailable`;
+      }
+    } catch (e) {
+      reason = `${reason}+log-error`;
+    }
+
+    try { appendExtractLog({ ev: 'llm-route-miss', sid: key, reason }); } catch { /* 诊断不影响主流程 */ }
+    return null;
+  }
+
+  // ── 惰性模块加载 ────────────────────────────────────────────
+  // 激活（apply）阶段只碰 db / systemPrompt / 事件注册；引擎模块第一次真正用到时才 require。
+  // 原因：web app 对「entry 激活」有时间预算。原来在激活路径里冷 require 6 个模块
+  //（src/api.js 约 94KB，加 recall/graph/extract/… 合计 200KB+），遇到杀毒首次扫描或磁盘忙
+  // 就会把激活拖出预算，宿主/页面报 "1 entry did not activate …: loading"。
+  const lateMods = Object.create(null);
+  function mod(name) {
+    if (name in lateMods) return lateMods[name];
+    const m = tryRequire('./src/' + name);
+    lateMods[name] = m;
+    if (m && m.__error) log.warn(`[livingmemory] 模块 src/${name}.js 不可用（${m.__error.message}），相关能力降级`);
+    return m;
+  }
+  const modOk = (m) => m && !m.__error;
+
+  const splitSession = (session) => session?.id ?? session?.sessionId ?? null;
+
+  /** 读看板保存的提示词覆盖（键与 src/api.js 的 META_PROMPTS_KEY 一致）。 */
+  function readPromptOverrides(handleDb) {
+    try {
+      const row = handleDb.prepare('SELECT value FROM meta WHERE key = ?').get('dashboard.prompts');
+      if (!row || !row.value) return null;
+      const parsed = JSON.parse(row.value);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // 抽取器（惰性创建：首次触发抽取时才 require src/extract）
+  let extractor = null;
+  let extractorTried = false;
+  function getExtractor() {
+    if (extractor || extractorTried) return extractor;
+    extractorTried = true;
+    if (!cfg.capture) {
+      appendExtractLog({ ev: 'extractor-unavailable', reason: 'capture=false' });
+      return null;
+    }
+    const extractMod = mod('extract');
+    if (!modOk(extractMod) || typeof extractMod.MemoryExtractor !== 'function') {
+      appendExtractLog({ ev: 'extractor-unavailable', reason: 'module-load-failed', error: String(extractMod && extractMod.__error && extractMod.__error.message || '') });
+      return null;
+    }
+    try {
+      const overrides = readPromptOverrides(db);
+      if (overrides) cfg.promptOverrides = overrides;
+      extractor = new extractMod.MemoryExtractor({
+        db,
+        cfg,
+        logger: log,
+        credentials: { resolve: async (ref) => (credentialsSvc ? credentialsSvc.resolve(ref) : undefined) },
+        llmService: () => llmSvc,
+        routeResolver: (sid) => resolveSessionRoute(sid),
+        diag: (info) => appendExtractLog(info),
+      });
+    } catch (e) {
+      log.warn(`[livingmemory] 抽取器初始化失败: ${e?.message || e}`);
+    }
+    return extractor;
+  }
+
+  // ── 召回（引擎缺失时退化为纯 FTS）──────────────────────────
+  async function searchMemory(query, sessionId, limit) {
+    const topK = Math.max(1, Number(limit ?? cfg.recallTopK));
+    const recallMod = mod('recall');
+    if (modOk(recallMod) && typeof recallMod.searchMemories === 'function') {
+      const res = await Promise.resolve(recallMod.searchMemories(db, {
+        query,
+        cfg,
+        sessionId,
+        limit: topK,
+        statuses: ['active', 'dormant'],
+        credentials: credentialsSvc,
+        logger: log,
+      }));
+      return res && Array.isArray(res.hits) ? res : { hits: [], elapsedMs: 0 };
+    }
+    const fts = toFtsQuery(tokenizeQuery(query));
+    const rows = dbmod.searchFts(db, fts, topK * 2);
+    const hits = [];
+    for (const r of rows) {
+      const mem = dbmod.getMemory(db, r.id);
+      if (!mem) continue;
+      if (mem.status !== 'active' && mem.status !== 'dormant') continue;
+      hits.push({ id: r.id, memory: mem, score: r.score, signals: { fts: r.score } });
+      if (hits.length >= topK) break;
+    }
+    return { hits, elapsedMs: 0 };
+  }
+
+  /**
+   * 统一的记忆写入（工具 / 抽取管道 / 看板都用它）。
+   *
+   * 注意：这里必须**顺手写向量**。以前只落库不算 embedding，手写记忆因此在向量通道里
+   * 彻底隐形（只靠 FTS/图谱能捞到），和 Hermes 侧那次「写入成功但少存一半」是同一类坑。
+   * 现在改成异步：写失败不阻塞落库，但会在 meta 上留 vector_missing 标记 + 日志。
+   */
+  async function writeMemory({ content, atomType, importance, entities, sessionId, rawQuote, scope = 'global' }: any) {
+    if (!content) return { ok: false, text: 'content 不能为空' };
+    const type = atom.normalizeAtomType(atomType);
+    const ttl = atom.ttlConfigFor(type);
+    const tokens = tokenizeForIndex(content);
+    const id = dbmod.insertMemory(db, {
+      atom_type: type,
+      content,
+      content_tokens: tokens,
+      entities: Array.isArray(entities) ? entities : [],
+      importance: Number.isFinite(Number(importance)) ? Number(importance) : 0.6,
+      confidence: 0.8,
+      decay_type: ttl.decayType,
+      base_ttl_days: ttl.baseTtl,
+      status: 'active',
+      session_id: sessionId || null,
+      scope,
+      raw_quote: rawQuote || null,
+    });
+    if (entities?.length) {
+      const graphMod = mod('graph');
+      if (modOk(graphMod) && typeof graphMod.upsertEntities === 'function') {
+        try { graphMod.upsertEntities(db, { memoryId: id, entities, sessionId }); } catch (e) { log.warn(`[livingmemory] 图谱写入失败: ${e?.message || e}`); }
+      }
+    }
+    const embedded = await embedMemoryBestEffort(id, content);
+    log.debug(`[livingmemory] wrote #${id} type=${type} embedded=${embedded}`);
+    return {
+      ok: true,
+      id,
+      embedded,
+      text: embedded ? `已记住 #${id}（${type}）` : `已记住 #${id}（${type}）；⚠ 向量未写入，本条暂时只能靠关键词/图谱召回`,
+    };
+  }
+
+  /**
+   * 尽力给一条记忆补向量；失败不抛错，只在 meta 上记 `vector_missing` 便于巡检。
+   * @returns {Promise<boolean>} 是否写入成功
+   */
+  async function embedMemoryBestEffort(memoryId, text) {
+    const ex = mod('extract');
+    if (!modOk(ex) || typeof ex.writeMemoryVector !== 'function') return false;
+    let ok = false;
+    try {
+      ok = await ex.writeMemoryVector(db, {
+        memoryId,
+        text,
+        cfg,
+        credentials: (() => { try { return ctx.credentials ?? null; } catch { return null; } })(),
+        logger: log,
+      });
+    } catch (e) {
+      log.warn(`[livingmemory] 向量写入异常（记忆 ${memoryId}）: ${e?.message || e}`);
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const current = dbmod.getMemory(db, memoryId);
+        const meta = { ...(current?.meta || {}), vector_missing: true, vector_missing_at: Math.floor(Date.now() / 1000) };
+        dbmod.updateMemory(db, memoryId, { meta });
+      } catch { /* 标记失败不影响主流程 */ }
+    }
+    return ok;
+  }
+
+  /**
+   * 工具输出必须是「可无损往返 JSON」的值。
+   *
+   * DSH 的 dsh-tools 在收下工具结果前会做一次 snapshotJsonValue 校验，凡是序列化后
+   * 无法还原的值（Uint8Array / Buffer / ArrayBuffer …）都会让**整条结果**被丢弃：
+   *   tool "memory" returned invalid output: value is not lossless JSON
+   * 所以这里在工具边界做一次递归兜底：二进制一律换成可读摘要字符串。
+   */
+  function toolSafeValue(value) {
+    if (value === null || value === undefined) return value;
+    const kind = typeof value;
+    if (kind === 'string' || kind === 'boolean') return value;
+    // 非有限数（NaN/Infinity）JSON 往返会变成 null，-0 会变成 0 —— 都不算无损，统一规范化。
+    if (kind === 'number') return Number.isFinite(value) ? (Object.is(value, -0) ? 0 : value) : null;
+    if (kind === 'bigint') return String(value);
+    if (kind === 'function' || kind === 'symbol') return undefined;
+    if (value instanceof Date) return value.toISOString();
+    if (value instanceof ArrayBuffer) return `binary (${value.byteLength}B)`;
+    if (ArrayBuffer.isView(value)) return `binary (${value.byteLength}B)`;
+    if (Array.isArray(value)) return value.map((item) => toolSafeValue(item));
+    const out = {};
+    for (const [key, item] of Object.entries(value)) {
+      const safe = toolSafeValue(item);
+      if (safe !== undefined) out[key] = safe;
+    }
+    return out;
+  }
+
+  // ── 工具定义（在 agent 作用域注册）────────────────────────
+  function buildToolDefinitions() {
+    return [
+      {
+        name: 'memory',
+        description:
+          '长期记忆检索与维护。action=search 语义召回（关键词+分词+图谱+时间衰减+精排）；'
+          + 'timeline 最近记忆时间线；stats 统计；get 取单条；forget 遗忘单条。'
+          + '在做与历史决策/偏好相关的工作前先 search。',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', enum: ['search', 'timeline', 'stats', 'get', 'forget'], description: '要执行的动作' },
+            query: { type: 'string', description: 'search 的查询文本' },
+            limit: { type: 'number', description: '返回条数，默认 10' },
+            id: { type: 'number', description: 'get/forget 的记忆 id' },
+            status: { type: 'string', description: 'timeline 的状态过滤：active|dormant|expired|superseded' },
+          },
+          required: ['action'],
+        },
+        output: {
+          schema: {
+            type: 'object',
+            properties: {
+              ok: { type: 'boolean' },
+              action: { type: 'string' },
+              text: { type: 'string' },
+              items: { type: 'array' },
+              stats: { type: 'object' },
+            },
+            required: ['ok', 'action'],
+          },
+          render: (_args, value) => [{ type: 'text', text: String(value?.text ?? JSON.stringify(value)) }],
+        },
+        // 所有分支的结果统一过一遍 toolSafeValue：避免任何分支把二进制/BigInt 交给 DSH。
+        execute: async (args) => toolSafeValue(await (async () => {
+          const action = String(args?.action || 'search');
+          const limit = Math.min(50, Math.max(1, Number(args?.limit) || 10));
+          if (action === 'search') {
+            const q = String(args?.query || '').trim();
+            if (!q) return { ok: false, action, text: 'query 不能为空' };
+            const { hits } = await searchMemory(q, null, limit);
+            const block = formatRecallBlock(hits, { tokenBudget: 2000 });
+            const items = hits.map((h) => ({ id: h.id, score: Number(h.score?.toFixed?.(4) ?? h.score), content: h.memory?.content, type: h.memory?.atom_type }));
+            return { ok: true, action, text: block.text || '（没有命中）', items };
+          }
+          if (action === 'timeline') {
+            const rows = dbmod.listMemories(db, { status: args?.status || undefined, limit });
+            const text = rows.length
+              ? rows.map((m) => `#${m.id} [${m.atom_type}/${m.status}] ${String(m.content).replace(/\s+/g, ' ').slice(0, 240)}`).join('\n')
+              : '（还没有记忆）';
+            return { ok: true, action, text, items: rows.map((m) => ({ id: m.id, type: m.atom_type, status: m.status, content: m.content })) };
+          }
+          if (action === 'stats') {
+            const s = dbmod.stats(db);
+            return { ok: true, action, text: JSON.stringify(s), stats: s };
+          }
+          if (action === 'get') {
+            const id = Number(args?.id);
+            const m = dbmod.getMemory(db, id);
+            if (!m) return { ok: false, action, text: `没有 id=${id} 的记忆` };
+            // vector 是 1024 维 float32 的 Uint8Array：原样返回会被 DSH 的无损 JSON 校验拒掉，
+            // 这里换成摘要（字节数/维度），完整向量不对外暴露。
+            const { vector, ...rest } = m;
+            const view = { ...rest, vector: vector ? `${vector.byteLength / 4}d float32 (${vector.byteLength}B)` : null };
+            return { ok: true, action, text: JSON.stringify(view).slice(0, 4000), items: [view] };
+          }
+          if (action === 'forget') {
+            const id = Number(args?.id);
+            const m = dbmod.getMemory(db, id);
+            if (!m) return { ok: false, action, text: `没有 id=${id} 的记忆` };
+            dbmod.updateMemory(db, id, { status: 'forgotten' });
+            return { ok: true, action, text: `已遗忘 #${id}` };
+          }
+          return { ok: false, action, text: `未知 action: ${action}` };
+        })()),
+      },
+      {
+        name: 'memory_write',
+        description:
+          '写入一条长期记忆（事实/偏好/关系/计划/经历）。content 要自含主语与关键数字/路径；'
+          + '写入前不需要征求同意，但不要记录密钥、口令等敏感内容。',
+        parameters: {
+          type: 'object',
+          properties: {
+            content: { type: 'string', description: '一句话到三句话的记忆正文' },
+            type: { type: 'string', enum: ['factual', 'preference', 'relational', 'planned', 'episodic', 'unknown'], description: '记忆类型' },
+            importance: { type: 'number', description: '0~1，默认 0.6' },
+            entities: { type: 'array', items: { type: 'string' }, description: '涉及实体（人名/项目/仓库）' },
+            session_id: { type: 'string', description: '来源会话 id（可选）' },
+          },
+          required: ['content'],
+        },
+        output: {
+          schema: {
+            type: 'object',
+            properties: { ok: { type: 'boolean' }, id: { type: 'number' }, text: { type: 'string' } },
+            required: ['ok'],
+          },
+          render: (_a, v) => [{ type: 'text', text: String(v?.text ?? '') }],
+        },
+        execute: async (args) => toolSafeValue(await writeMemory({
+          content: String(args?.content || '').trim(),
+          atomType: args?.type,
+          importance: args?.importance,
+          entities: args?.entities,
+          sessionId: args?.session_id,
+        })),
+      },
+    ];
+  }
+
+  /** 按 agent 注册工具：`tools` 是 agent 作用域服务，只能在 agent.ctx 上注册。 */
+  if (typeof ctx.on === 'function') {
+    ctx.on('agent/created', ({ agent }: any) => {
+      try {
+        const actx = agent?.ctx;
+        if (!actx || !actx.tools || typeof actx.tools.register !== 'function') { log.warn('[livingmemory] agent.ctx.tools 不可用，跳过工具注册'); return; }
+        // 同一个 agent 可能被 created 多次（resume/HMR）；重复注册会让「请求头里同名工具」出现多条，
+        // 自动审查（auto-review）按名字取 schema 时会判 ambiguous。这里先查已存在再注册。
+        const existing = (name) => {
+          try {
+            // 注意：get(name, scope) 的第二个参数是 agent（scope key），不是 ctx；
+            // 传错会拿到全局视图（永远 undefined），去重就形同虚设。
+            return typeof actx.tools.get === 'function' ? actx.tools.get(name, agent) : undefined;
+          } catch { return undefined; }
+        };
+        // 同一个 agent 被重新 created（resume / HMR 重载）时，先释放上一代注册，
+        // 否则请求头里会出现两条同名 schema，自动审查会判 ambiguous。
+        const previousDispose = agentToolDisposers.get(agent);
+        if (typeof previousDispose === 'function') {
+          try { previousDispose(); } catch { /* ignore */ }
+          agentToolDisposers.delete(agent);
+          appendToolsLog({ ev: 'agent-recreated', sid: splitSession(agent?.session) ?? null });
+        }
+        const disposers = [];
+        const registered = [];
+        for (const def of buildToolDefinitions()) {
+          if (existing(def.name)) { registered.push(def.name + '(已存在,跳过)'); continue; }
+          try {
+            const dispose = actx.tools.register(def);
+            if (typeof dispose === 'function') disposers.push(dispose);
+            registered.push(def.name);
+          } catch (e) {
+            log.warn(`[livingmemory] 注册工具 ${def.name} 失败: ${e?.message || e}`);
+            appendToolsLog({ ev: 'register-error', name: def.name, error: String(e?.message || e) });
+          }
+        }
+        try {
+          const schemas = typeof actx.tools.schemas === 'function' ? actx.tools.schemas(agent) : [];
+          const names = Array.isArray(schemas) ? schemas.map((x) => x && x.name) : [];
+          appendToolsLog({ ev: 'agent-created', sid: splitSession(agent?.session) ?? null, registered, total: names.length, dupMemory: names.filter((n) => n === 'memory').length, dupWrite: names.filter((n) => n === 'memory_write').length });
+        } catch { /* 诊断失败忽略 */ }
+        if (!disposers.length) return;
+        const disposeAll = actx.effect(() => () => {
+          for (const d of disposers) { try { d(); } catch { /* ignore */ } }
+        });
+        agentToolDisposers.set(agent, disposeAll);
+        log.info(`[livingmemory] 已为 agent ${splitSession(agent?.session) ?? '?'} 注册 ${disposers.length} 个工具`);
+      } catch (e) {
+        log.warn(`[livingmemory] agent 工具注册失败（已跳过）: ${e?.message || e}`);
+      }
+    });
+
+    if (typeof ctx.effect === 'function') {
+      ctx.effect(() => () => {
+        for (const dispose of agentToolDisposers.values()) { try { dispose(); } catch { /* ignore */ } }
+        agentToolDisposers.clear();
+      });
+    }
+  }
+
+  // ── 系统提示（可选注入，不占用根 inject）────────────────────
+  if (cfg.role === 'host') {
+    optionalInject(['systemPrompt'], (c) => {
+      try {
+        const sp = c.systemPrompt;
+        if (!sp || typeof sp.section !== 'function') {
+          log.warn('[livingmemory] systemPrompt 不可用，跳过系统提示段');
+          return;
+        }
+        const stopSection = sp.section({
+          name: 'livingmemory',
+          order: 900,
+          text: [
+            '## 长期记忆（LivingMemory）',
+            '- 记忆由本机 SQLite 保存，跨会话有效；自动召回块出现在消息流里，标记为 <RAG-Faiss-Memory>。',
+            '- 召回块可能过时或有误：与当前对话冲突时，以当前对话为准。',
+            '- 需要查历史决策/偏好/约定时主动调用 memory 工具（action=search 或 timeline）。',
+            '- 值得长期保留的事实、偏好、约定、计划，用 memory_write 写入。',
+          ].join('\n'),
+        });
+        if (typeof stopSection === 'function') c.effect(() => stopSection);
+      } catch (e) {
+        log.warn(`[livingmemory] 系统提示注册失败: ${e?.message || e}`);
+      }
+    }, 'systemPrompt');
+  }
+
+  // ── 自动召回注入（agent/pre-step，根作用域事件）───────────────
+  const ledger = new InjectLedger(cfg.recallDedupTurns);
+  if (cfg.role === 'host' && cfg.autoRecall && typeof ctx.on === 'function') {
+    const handler = async (payload, next) => {
+      const decision = await next();
+      if (!decision || decision.kind !== 'enter') return decision;
+      if (payload?.signal?.aborted === true) return decision;
+      try {
+        const inputs = pickUserInputs(decision.messages);
+        if (!inputs.length) return decision;
+        const sid = splitSession(payload?.agent?.session);
+        const query = inputs.join('\n').slice(0, 2000);
+        const started = Date.now();
+        const res = await searchMemory(query, sid, cfg.recallTopK);
+        const recent = sid ? ledger.recentIds(sid) : new Set();
+        const hits = (res.hits || []).filter((h) => h.id && !recent.has(h.id));
+        const block = formatRecallBlock(hits, { tokenBudget: cfg.recallTokenBudget, nowSec: Date.now() / 1000 });
+        if (!block.text) return decision;
+        if (sid) ledger.record(sid, payload?.turn ?? 0, hits.map((h) => h.id));
+        try {
+          db.prepare('INSERT INTO recall_log(session_id, query, hit_count, injected_chars, top_score, created_at) VALUES(?,?,?,?,?,?)')
+            .run(sid, query.slice(0, 500), hits.length, block.chars, Number(hits[0]?.score ?? 0), Date.now() / 1000);
+        } catch { /* 遥测失败不影响注入 */ }
+        const recallForAccess = mod('recall');
+        if (modOk(recallForAccess) && typeof recallForAccess.recordAccess === 'function') {
+          try { recallForAccess.recordAccess(db, hits.map((h) => h.id)); } catch { /* ignore */ }
+        }
+        log.debug(`[livingmemory] recall ${hits.length} hits, ${block.chars} chars, ${Date.now() - started}ms`);
+        return {
+          ...decision,
+          messages: [...decision.messages, makeContextMessage(block.text, { kind: 'livingmemory', form: 'recall' })],
+        };
+      } catch (e) {
+        log.warn(`[livingmemory] 自动召回失败（已跳过）: ${e?.message || e}`);
+        return decision;
+      }
+    };
+    try {
+      ctx.on('agent/pre-step', handler, { prepend: true });
+    } catch (e) {
+      log.warn(`[livingmemory] 注册 agent/pre-step 失败: ${e?.message || e}`);
+    }
+  }
+
+  // ── 采集（session/event，根作用域事件）─────────────────────
+  /** 抽取入口（函数级声明：采集钩子与启动补跑都要用，不能只活在 if 块里）。 */
+  let kickExtract = null;
+  if (cfg.capture && typeof ctx.on === 'function') {
+    const pendingTurns = new Map();
+    const extractRunning = new Set();
+
+    kickExtract = (sid, { force = false, reason = 'threshold' }: any = {}) => {
+      const ex = getExtractor();
+      if (!ex || !sid || extractRunning.has(sid)) return;
+      extractRunning.add(sid);
+      const startedAt = Date.now();
+      const watchdogMs = Math.max(5000, Number(cfg.extractWatchdogMs) || 180000);
+      appendExtractLog({ ev: 'extract-start', sid, reason, force });
+      let settled = false;
+      const finish = (record) => {
+        if (settled) return;
+        settled = true;
+        extractRunning.delete(sid);
+        appendExtractLog({ ...record, sid, reason, ms: Date.now() - startedAt });
+      };
+      const watchdog = setTimeout(() => {
+        finish({ ev: 'extract-timeout', watchdogMs });
+        log.warn(`[livingmemory] 抽取超过 ${watchdogMs}ms 未结束（已释放锁，等下一轮）session=${sid}`);
+      }, watchdogMs);
+      if (typeof watchdog.unref === 'function') watchdog.unref();
+      Promise.resolve()
+        .then(() => ex.run(sid, { force }))
+        .then((r) => {
+          clearTimeout(watchdog);
+          if (r && !r.skipped) log.info(`[livingmemory] 抽取完成 session=${sid} created=${r.created ?? 0} embedded=${r.embedded ?? 0}`);
+          finish({ ev: 'extract-done', created: r?.created ?? 0, merged: r?.merged ?? 0, embedded: r?.embedded ?? 0, skipped: !!r?.skipped, skipReason: r?.reason || null, failed: !!r?.failed, error: r?.error || null });
+        })
+        .catch((e) => { clearTimeout(watchdog); finish({ ev: 'extract-error', error: String(e && e.message || e) }); log.warn(`[livingmemory] 抽取失败 session=${sid}: ${e?.message || e}`); });
+    };
+
+    try {
+      ctx.on('session/event', (session, event) => {
+        const sid = splitSession(session);
+        if (!sid || !event) return;
+        try {
+          // 记录这个会话当前实际在用的模型路由（llmRoute='session' 时要复用它）。
+          if (event.type === 'request/header') {
+            const rc = event.data?.header?.config;
+            if (rc && rc.provider && rc.model) {
+              routeBySession.set(sid, { provider: String(rc.provider), model: String(rc.model) });
+            }
+            return;
+          }
+          if (event.type === 'user/message') {
+            const msg = event.data;
+            const text = textOf(msg);
+            if (!text.trim()) return;
+            dbmod.appendMessage(db, { session_id: sid, role: 'user', content: text, timestamp: Date.now() / 1000, metadata: { source: msg?.source?.kind || 'user' } });
+          } else if (event.type === 'assistant/message') {
+            const msg = event.data?.message ?? event.data;
+            const text = textOf(msg);
+            if (!text.trim()) return;
+            dbmod.appendMessage(db, { session_id: sid, role: 'assistant', content: text, timestamp: Date.now() / 1000, metadata: { source: 'model' } });
+            const n = (pendingTurns.get(sid) || 0) + 1;
+            pendingTurns.set(sid, n);
+            if (n >= Math.max(1, cfg.extractTriggerTurns)) {
+              pendingTurns.set(sid, 0);
+              kickExtract(sid);
+            }
+          }
+        } catch (e) {
+          log.debug(`[livingmemory] 采集失败: ${e?.message || e}`);
+        }
+      });
+    } catch (e) {
+      log.warn(`[livingmemory] 注册 session/event 失败: ${e?.message || e}`);
+    }
+
+    try {
+      ctx.on('session/end', (session) => {
+        const sid = splitSession(session);
+        const ex = getExtractor();
+        if (sid && ex) Promise.resolve().then(() => ex.run(sid, { force: true })).catch(() => {});
+      });
+    } catch { /* ignore */ }
+  }
+
+  // ── 生命周期巡检 ─────────────────────────────────────────
+  if (cfg.role === 'host') {
+    const timers = [];
+    if (cfg.decaySweepIntervalMs > 0) {
+      const t1 = setInterval(() => {
+        try {
+          const decayMod = mod('decay');
+          if (!modOk(decayMod) || typeof decayMod.sweep !== 'function') return;
+          const r = decayMod.sweep(db, cfg);
+          if (r && (r.dormant || r.expired)) log.info(`[livingmemory] 衰减巡检 dormant=${r.dormant} expired=${r.expired}`);
+        } catch (e) { log.warn(`[livingmemory] 衰减巡检失败: ${e?.message || e}`); }
+      }, cfg.decaySweepIntervalMs);
+      t1.unref?.();
+      timers.push(t1);
+    }
+    if (cfg.patrolEnabled) {
+      let lastPatrolDay = '';
+      const t2 = setInterval(() => {
+        try {
+          const d = new Date();
+          const day = d.toISOString().slice(0, 10);
+          if (d.getHours() !== cfg.patrolHour || day === lastPatrolDay) return;
+          lastPatrolDay = day;
+          const consolidateMod = mod('consolidate');
+          if (!modOk(consolidateMod) || typeof consolidateMod.consolidate !== 'function') return;
+          const r = consolidateMod.consolidate(db, cfg);
+          log.info(`[livingmemory] 夜间整理 merged=${r?.merged ?? 0} superseded=${r?.superseded ?? 0}`);
+        } catch (e) { log.warn(`[livingmemory] 夜间整理失败: ${e?.message || e}`); }
+      }, 15 * 60 * 1000);
+      t2.unref?.();
+      timers.push(t2);
+    }
+    if (typeof ctx.effect === 'function') ctx.effect(() => () => { for (const t of timers) clearInterval(t); });
+  }
+
+  // ── 看板（webServer 可选注入）────────────────────────────
+  if (cfg.role === 'host' && cfg.dashboard) {
+    optionalInject(['webServer'], (c) => {
+      try {
+        const webServer = c.webServer;
+        if (!webServer || typeof webServer.register !== 'function') {
+          log.warn('[livingmemory] webServer 不可用，看板未挂载');
+          return;
+        }
+        const api = mod('api');
+        if (!modOk(api) || typeof api.registerRoutes !== 'function') {
+          log.warn('[livingmemory] 看板模块 src/api.js 不可用，看板未挂载');
+          return;
+        }
+        const dispose = api.registerRoutes(webServer, c, {
+      db,
+      cfg,
+      logger: log,
+      writeMemory,
+      // resummarize 需要 LLM key；插件根作用域没有 inject 'credentials'，
+      // 所以这里传一个包装对象（与 MemoryExtractor 用的是同一份 credentialsSvc）。
+      credentials: { resolve: async (ref) => (credentialsSvc ? credentialsSvc.resolve(ref) : undefined) },
+    });
+        if (typeof dispose === 'function') c.effect(() => dispose);
+        log.info(`[livingmemory] 看板已挂载 ${cfg.dashboardBasePath}/`);
+      } catch (e) {
+        log.warn(`[livingmemory] 看板挂载失败: ${e?.message || e}`);
+      }
+    }, 'webServer');
+  }
+
+  // ── 激活后补跑积压会话（自愈：阈值触发可能被漏掉/进程重启丢失）──
+  if (cfg.role === 'host' && cfg.capture && cfg.catchUpOnStart) {
+    const delay = Math.max(0, Number(cfg.catchUpDelayMs) || 15000);
+    const timer = setTimeout(() => {
+      try {
+        if (typeof kickExtract !== 'function') {
+          appendExtractLog({ ev: 'catchup-skip', reason: 'kickExtract-missing' });
+          return;
+        }
+        const minPending = Math.max(1, Number(cfg.extractTriggerTurns) || 6);
+        const rows = db.prepare(`SELECT session_id, COUNT(*) c FROM messages
+                                 WHERE extracted = 0 GROUP BY session_id
+                                 HAVING c >= ? ORDER BY c DESC LIMIT 20`).all(minPending);
+        appendExtractLog({ ev: 'catchup-scan', candidates: rows.length, minPending });
+        if (!rows.length) return;
+        log.info(`[livingmemory] 启动补跑：${rows.length} 个会话有积压消息`);
+        let i = 0;
+        const next = () => {
+          if (i >= rows.length) return;
+          const sid = rows[i++].session_id;
+          try { kickExtract(sid, { force: true, reason: 'catch-up' }); } catch (e) { appendExtractLog({ ev: 'catchup-error', sid, error: String(e && e.message || e) }); }
+          setTimeout(next, 1500);
+        };
+        next();
+      } catch (e) {
+        appendExtractLog({ ev: 'catchup-failed', error: String(e && e.message || e) });
+      }
+    }, delay);
+    if (typeof timer.unref === 'function') timer.unref();
+    if (typeof ctx.effect === 'function') ctx.effect(() => () => clearTimeout(timer));
+  }
+
+  const applyMs = Date.now() - tApply;
+  log.info(`[livingmemory] 激活完成 apply=${applyMs}ms openDb=${openMs}ms 惰性模块=${Object.keys(lateMods).length}（工具在 agent/created 按 agent 注册）`);
+  appendActivationLog({ pid: process.pid, applyMs, openMs, lateMods: Object.keys(lateMods), role: cfg.role, dashboard: cfg.dashboard, basePath: cfg.dashboardBasePath });
+}
+
+module.exports = { name, apply, inject, Config };
+module.exports.default = module.exports;

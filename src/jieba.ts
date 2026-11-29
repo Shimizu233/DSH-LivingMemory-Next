@@ -1,0 +1,80 @@
+'use strict';
+/**
+ * 中文分词 + 停用词。
+ * 移植自 upstream core/retrieval/bm25_retriever.py + core/utils/stopwords_manager.py 的思路：
+ * FTS5 没有中文分词器，所以索引/查询两侧都先过 jieba，把词用空格拼起来再交给 unicode61。
+ */
+
+let jieba = null;
+let jiebaError = null;
+
+function getJieba() {
+  if (jieba || jiebaError) return jieba;
+  try {
+    const mod = require('@node-rs/jieba');
+    if (typeof mod.Jieba?.withDict === 'function') {
+      const { dict } = require('@node-rs/jieba/dict');
+      jieba = mod.Jieba.withDict(dict);
+    } else {
+      jieba = new mod.Jieba();
+    }
+  } catch (e) {
+    jiebaError = e;
+    jieba = null;
+  }
+  return jieba;
+}
+
+// 精简停用词表（中文虚词 + 英文常见词 + 聊天口水词）。
+// upstream 有更大的 static/stopwords，这里先保留高收益部分，可后续从文件扩展。
+const STOPWORDS = new Set(
+  `的 了 和 是 在 我 有 就 不 人 都 一 一个 上 也 很 到 说 要 去 你 会 着 没有 看 好 自己 这
+   那 他 她 它 我们 你们 他们 什么 怎么 为什么 因为 所以 但是 而且 如果 然后 就是 这个 那个
+   可以 现在 时候 还是 已经 还是 这样 那样 一下 一些 这些 那些 吧 呢 吗 啊 呀 哦 嗯 哈 啦 嘛
+   么 这 那 里 中 对 与 及 或 被 把 让 给 从 向 于 以 之 其 该 各 每 些 更 最 太 挺 蛮 非常
+   今天 明天 昨天 东西 事情 觉得 知道 想要 需要 应该 可能 也许 大概
+   the a an and or but if then else of to in on at for with from by is are was were be been
+   being do does did have has had i you he she it we they me my your his her its our their
+   this that these those what which who whom when where why how not no yes ok okay`
+    .split(/\s+/)
+    .filter(Boolean),
+);
+
+function isStopword(t) {
+  return STOPWORDS.has(t) || STOPWORDS.has(t.toLowerCase());
+}
+
+/** 索引侧：分词 + 去停用词 + 去纯标点，返回空格串。 */
+function tokenizeForIndex(text) {
+  if (!text) return '';
+  const j = getJieba();
+  const raw = j ? j.cut(String(text), true) : String(text).split(/\s+/);
+  const out = [];
+  for (const t0 of raw) {
+    const t = String(t0).trim();
+    if (!t) continue;
+    if (!/[\p{L}\p{N}]/u.test(t)) continue; // 纯标点/空白
+    if (t.length === 1 && /[\u4e00-\u9fff]/.test(t) && isStopword(t)) continue;
+    if (isStopword(t)) continue;
+    out.push(t);
+  }
+  return out.join(' ');
+}
+
+/** 查询侧：返回词数组（供 FTS MATCH 表达式与图像谱种子复用）。 */
+function tokenizeQuery(text) {
+  const s = tokenizeForIndex(text);
+  return s ? s.split(' ') : [];
+}
+
+/** 把词数组转成安全的 FTS5 MATCH 表达式（OR 连接，带前缀通配）。 */
+function toFtsQuery(tokens, { prefix = true } = {}) {
+  const esc = tokens
+    .filter((t) => t && /[\p{L}\p{N}]/u.test(t))
+    .map((t) => '"' + t.replace(/"/g, '""') + '"' + (prefix && t.length > 1 ? '*' : ''));
+  if (!esc.length) return null;
+  // FTS5 特殊字符已通过引号转义；用 OR 拉召回，排序交给 bm25 与 RRF
+  return esc.join(' OR ');
+}
+
+module.exports = { getJieba, tokenizeForIndex, tokenizeQuery, toFtsQuery, STOPWORDS, isStopword };

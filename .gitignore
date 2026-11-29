@@ -1,0 +1,26 @@
+# ── 本地私有工作区 ──────────────────────────────
+# 项目计划、现状文档、subagent 交接等本地资料放这里。
+# 不进版本库，也不会同步到远端。
+# 提醒：git clean -xdf 会连它一起删，日常用 git clean -fd。
+.inner/
+
+node_modules/
+/vendor/
+*.tgz
+*.log
+.DS_Store
+data/
+tmp/
+coverage/
+dist/
+.client-build/
+release/
+
+*.bak
+*.bak-*
+*.tmp
+
+# 私有设计与调查资料不发布。
+docs/MAPPING.md
+docs/SCOPES.md
+docs/INVESTIGATION-*.md

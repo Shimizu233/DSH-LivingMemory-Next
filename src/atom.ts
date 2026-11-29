@@ -1,0 +1,118 @@
+'use strict';
+/**
+ * 记忆原子（MemoryAtom）模型与生命周期计算。
+ * 忠实移植 upstream core/models/memory_atom.py 的类型/默认 TTL/衰减公式。
+ */
+
+/** 原子类型枚举（冻结，值为字符串字面量）。 */
+const AtomType = Object.freeze({
+  EPISODIC: 'episodic',
+  FACTUAL: 'factual',
+  RELATIONAL: 'relational',
+  PREFERENCE: 'preference',
+  PLANNED: 'planned',
+  UNKNOWN: 'unknown',
+});
+
+const DecayType = Object.freeze({
+  LINEAR: 'linear',
+  EXPONENTIAL: 'exponential',
+  STEP: 'step',
+});
+
+const AtomStatus = Object.freeze({
+  ACTIVE: 'active',
+  DORMANT: 'dormant',
+  SUPERSEDED: 'superseded',
+  EXPIRED: 'expired',
+  FORGOTTEN: 'forgotten',
+});
+
+/** 每种原子的 base_ttl(天) 与衰减曲线（同上游 _ATOM_TTL_CONFIG）。 */
+const ATOM_TTL_CONFIG = Object.freeze({
+  [AtomType.EPISODIC]: { baseTtl: 7, decayType: DecayType.EXPONENTIAL },
+  [AtomType.PLANNED]: { baseTtl: 2, decayType: DecayType.STEP },
+  [AtomType.FACTUAL]: { baseTtl: 180, decayType: DecayType.EXPONENTIAL },
+  [AtomType.RELATIONAL]: { baseTtl: 90, decayType: DecayType.LINEAR },
+  [AtomType.PREFERENCE]: { baseTtl: 60, decayType: DecayType.EXPONENTIAL },
+  [AtomType.UNKNOWN]: { baseTtl: 30, decayType: DecayType.EXPONENTIAL },
+});
+
+/** 校验模型给的类型；不认识就 UNKNOWN。 */
+function normalizeAtomType(v) {
+  const s = String(v || '').trim().toLowerCase();
+  // 用 some 而不是 includes：AtomType 的值被推成字符串字面量联合，
+  // includes 的参数会被收窄成同一联合，传任意 string 不合法。
+  const isKnown = Object.keys(AtomType).some((k) => /** @type {Record<string,string>} */ (AtomType)[k] === s);
+  return isKnown ? s : AtomType.UNKNOWN;
+}
+
+function ttlConfigFor(atomType) {
+  return ATOM_TTL_CONFIG[atomType] || ATOM_TTL_CONFIG[AtomType.UNKNOWN];
+}
+
+/**
+ * 衰减乘子（0..1）。linear：线性归零；step：超期直接 0.05；exponential：半衰期 = ttl/2。
+ * @param {string} decayType
+ * @param {number} ttlDays
+ * @param {number} daysSince
+ */
+function computeDecayScore(decayType, ttlDays, daysSince) {
+  const effectiveTtl = Math.max(1, Number(ttlDays) || 1);
+  const days = Math.max(0, Number(daysSince) || 0);
+  const kind = String(decayType || DecayType.EXPONENTIAL).toLowerCase();
+  if (kind === DecayType.LINEAR) return Math.max(0, 1 - days / effectiveTtl);
+  if (kind === DecayType.STEP) return days <= effectiveTtl ? 1 : 0.05;
+  const halfLife = effectiveTtl / 2;
+  return Math.exp((-Math.log(2) * days) / Math.max(0.5, halfLife));
+}
+
+/**
+ * 综合权重：衰减 × 重要性 × 置信度 ×（1 + 访问/强化的小幅加成）。
+ * @param {{atom_type:string, decay_type:string, base_ttl_days:number, importance:number,
+ *          confidence:number, last_accessed_at?:number|null, reinforced_count?:number,
+ *          created_at:number}} row
+ * @param {number} nowSec
+ */
+function weightOf(row, nowSec) {
+  const anchorSec = Number(row.last_accessed_at || row.created_at || nowSec);
+  const daysSince = Math.max(0, (nowSec - anchorSec) / 86400);
+  const decay = computeDecayScore(row.decay_type, row.base_ttl_days, daysSince);
+  const importance = clamp(Number(row.importance ?? 0.5), 0, 1);
+  const confidence = clamp(Number(row.confidence ?? 0.7), 0, 1);
+  const reinforced = Math.max(0, Number(row.reinforced_count) || 0);
+  const boost = 1 + Math.min(0.5, 0.05 * reinforced);
+  return decay * importance * confidence * boost;
+}
+
+/**
+ * 依据权重决定下一状态（同 upstream atom_lifecycle_manager 的阈值语义）。
+ * @param {number} weight
+ * @param {string} currentStatus
+ * @param {{dormantThreshold?:number, expiredThreshold?:number}} cfg
+ */
+function statusForWeight(weight, currentStatus, cfg: { dormantThreshold?: number; expiredThreshold?: number } = {}) {
+  const dormant = Number(cfg.dormantThreshold ?? 0.22);
+  const expired = Number(cfg.expiredThreshold ?? 0.05);
+  if (currentStatus === AtomStatus.SUPERSEDED || currentStatus === AtomStatus.FORGOTTEN) return currentStatus;
+  if (weight <= expired) return AtomStatus.EXPIRED;
+  if (weight <= dormant) return AtomStatus.DORMANT;
+  return AtomStatus.ACTIVE;
+}
+
+function clamp(n, lo, hi) {
+  return Math.min(hi, Math.max(lo, n));
+}
+
+module.exports = {
+  AtomType,
+  DecayType,
+  AtomStatus,
+  ATOM_TTL_CONFIG,
+  normalizeAtomType,
+  ttlConfigFor,
+  computeDecayScore,
+  weightOf,
+  statusForWeight,
+  clamp,
+};
