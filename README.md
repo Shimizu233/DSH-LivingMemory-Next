@@ -41,11 +41,10 @@ LivingMemory 是一个本地长期记忆插件。它从对话中提炼记忆，�
 
 ### 方式二：让 AI 帮你安装
 
-把下面提示词中的 `<RELEASES_URL>` 替换为本仓库 Releases 页面地址，再发给能够操作你电脑和 DSH 的 AI Agent：
+把下面提示词发给能够操作你电脑和 DSH 的 AI Agent：
 
 ```text
-请直接为我安装 DSH-LivingMemory-Next，不要只给教程。
-从 <RELEASES_URL> 下载最新且匹配我系统的 ZIP 和同名 .sha256，校验后解压到 ~/dsh-plugins/dsh-livingmemory-next/。
+从 https://github.com/Shimizu233/DSH-LivingMemory-Next/releases 下载最新且匹配我系统的 ZIP 和同名 .sha256，校验后解压到 ~/dsh-plugins/dsh-livingmemory-next/。
 用 DSH 官方插件管理安装并启用该目录；如果有 plugin_manager，就 install_bundle(<绝对路径>)，再按 list_plugins 返回的行 id 启用。
 最后访问 /livingmemory/api/stats，确认 HTTP 200，并告诉我安装版本与结果。无需 npm/build。
 ```
