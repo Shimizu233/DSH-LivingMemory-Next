@@ -1,4 +1,4 @@
-# dsh-livingmemory — bundle patch layer.
+# dsh-livingmemory-next — bundle patch layer.
 # 向 profile 的组合树插入 LivingMemory 插件。
 #
 # 一个插件两项职责，通过 config.role 区分：
@@ -6,6 +6,6 @@
 #   - write : 只挂写工具与采集管道（用于把写权限收紧到指定 preset）
 - insert:
     - id: livingmemory
-      name: dsh-livingmemory
+      name: dsh-livingmemory-next
       config:
         role: host

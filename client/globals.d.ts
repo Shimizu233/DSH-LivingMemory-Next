@@ -1,5 +1,5 @@
 /**
- * dsh-livingmemory · 浏览器侧最小类型声明。
+ * dsh-livingmemory-next · 浏览器侧最小类型声明。
  *
  * 这个包不装 React 类型：运行时 React 由宿主模块表经 `require('react')` 与
  * `require('react/jsx-runtime')` 提供，类型只需要够 tsc 编译通过。自写最小声明

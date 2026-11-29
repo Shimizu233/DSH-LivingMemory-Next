@@ -51,11 +51,11 @@ function startMockServer() {
             sentiment: 'positive',
             topics: ['LivingMemory', 'DSH', '看板'],
             key_facts: [
-              '用户的 LivingMemory 插件仓库位于 C:/workspace/dsh-livingmemory',
+              '用户的 LivingMemory 插件仓库位于 C:/workspace/dsh-livingmemory-next',
               '看板默认视图已改成 3D 空间',
             ],
             atoms: [
-              { content: '记忆插件仓库路径是 C:/workspace/dsh-livingmemory', type: 'factual', confidence: 0.9 },
+              { content: '记忆插件仓库路径是 C:/workspace/dsh-livingmemory-next', type: 'factual', confidence: 0.9 },
               { content: '用户偏好看板默认打开 3D 空间', type: 'preference', confidence: 0.85 },
               { content: 'TA 在 2026-10-29 16:41 完成了看板配置，并询问后端记忆机制', type: 'episodic', confidence: 0.8 },
               { content: '以后一律称呼用户，禁止使用其它代称', type: 'preference', confidence: 0.95 },
@@ -128,7 +128,7 @@ function check(name, cond, detail) {
 
   // 造 4 条对话
   const msgs = [
-    ['user', '我们的 LivingMemory 插件仓库位于 C:/workspace/dsh-livingmemory'],
+    ['user', '我们的 LivingMemory 插件仓库位于 C:/workspace/dsh-livingmemory-next'],
     ['assistant', '好的，我来确认一下仓库配置。'],
     ['user', '看板默认视图帮我改成 3D 空间，别的地方不要动'],
     ['assistant', '已经改成默认 3D 空间了。'],
@@ -199,7 +199,7 @@ function check(name, cond, detail) {
   const hits = res.hits || [];
   check('召回有命中', hits.length > 0, `hits=${hits.length}`);
   const topText = hits[0] ? hits[0].memory.content : '';
-  check('召回命中内容相关（提到仓库路径）', /dsh-livingmemory/.test(topText) || /仓库/.test(topText), topText.slice(0, 60));
+  check('召回命中内容相关（提到仓库路径）', /dsh-livingmemory-next/.test(topText) || /仓库/.test(topText), topText.slice(0, 60));
   check('向量通道参与', Number(res.diagnostics?.vector ?? 0) > 0, JSON.stringify(res.diagnostics?.vector));
   check('rerank 通道参与', res.diagnostics?.rerank?.used === true || !!res.diagnostics?.rerank?.error, JSON.stringify(res.diagnostics?.rerank));
 

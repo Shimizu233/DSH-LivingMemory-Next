@@ -1027,7 +1027,7 @@ async function graphQueryPayload(ctx, { query, sessionId, limits, limitMemories 
         // fail-open：PPR 是增强项，算不出来不能拖垮图谱页
         rank = null;
         if (ctx.logger && typeof ctx.logger.warn === 'function') {
-          ctx.logger.warn(`[dsh-livingmemory] PPR 排序失败，退回 LIKE 排序: ${(err && err.message) || err}`);
+          ctx.logger.warn(`[dsh-livingmemory-next] PPR 排序失败，退回 LIKE 排序: ${(err && err.message) || err}`);
         }
       }
       if (rank) {
@@ -1280,7 +1280,7 @@ async function recallSearch(conn, deps, { query, k, sessionId }: any) {
     } catch (err) {
       // 混合召回失败不应该让"召回测试"直接 500：降级并记录
       if (logger && typeof logger.warn === 'function') {
-        logger.warn(`[dsh-livingmemory] 混合召回失败，退回 FTS: ${(err && err.message) || err}`);
+        logger.warn(`[dsh-livingmemory-next] 混合召回失败，退回 FTS: ${(err && err.message) || err}`);
       }
     }
   }
@@ -2841,7 +2841,7 @@ function createRouteHandler(deps, basePath, pluginCtx) {
         const status = err instanceof HttpError ? err.status : 500;
         const message = err instanceof HttpError ? err.message : `内部错误: ${(err && err.message) || err}`;
         if (!(err instanceof HttpError) && logger && typeof logger.warn === 'function') {
-          logger.warn(`[dsh-livingmemory] dashboard 请求失败 ${req && req.url}: ${message}`);
+          logger.warn(`[dsh-livingmemory-next] dashboard 请求失败 ${req && req.url}: ${message}`);
         }
         if (res.headersSent) {
           try {
@@ -2879,14 +2879,14 @@ function registerRoutes(webServer, ctx, deps) {
 
   if (!webServer || typeof webServer.register !== 'function') {
     if (logger && typeof logger.info === 'function') {
-      logger.info('[dsh-livingmemory] 宿主未提供 webServer，看板 HTTP 路由跳过注册');
+      logger.info('[dsh-livingmemory-next] 宿主未提供 webServer，看板 HTTP 路由跳过注册');
     }
     return dispose;
   }
 
   if (cfg.dashboard === false) {
     if (logger && typeof logger.info === 'function') {
-      logger.info('[dsh-livingmemory] cfg.dashboard=false，跳过看板路由注册');
+      logger.info('[dsh-livingmemory-next] cfg.dashboard=false，跳过看板路由注册');
     }
     return dispose;
   }
@@ -2913,7 +2913,7 @@ function registerRoutes(webServer, ctx, deps) {
     } catch (err) {
       // 路由冲突（例如别的插件已占用同前缀）不应打断插件启动
       if (logger && typeof logger.warn === 'function') {
-        logger.warn(`[dsh-livingmemory] 注册看板路由失败 ${route.path}: ${(err && err.message) || err}`);
+        logger.warn(`[dsh-livingmemory-next] 注册看板路由失败 ${route.path}: ${(err && err.message) || err}`);
       }
       return false;
     }
@@ -2929,7 +2929,7 @@ function registerRoutes(webServer, ctx, deps) {
   registered = register({ kind: 'prefix', path: basePath, handler });
   if (!registered) {
     if (logger && typeof logger.warn === 'function') {
-      logger.warn(`[dsh-livingmemory] 看板路由整体注册失败（basePath=${basePath}）`);
+      logger.warn(`[dsh-livingmemory-next] 看板路由整体注册失败（basePath=${basePath}）`);
     }
     return dispose;
   }
@@ -2951,7 +2951,7 @@ function registerRoutes(webServer, ctx, deps) {
   REGISTRY.set(webServer, { basePath, dispose });
 
   if (logger && typeof logger.info === 'function') {
-    logger.info(`[dsh-livingmemory] 看板已挂载：${basePath}/ （静态 web/ + JSON API ${basePath}/api/*）`);
+    logger.info(`[dsh-livingmemory-next] 看板已挂载：${basePath}/ （静态 web/ + JSON API ${basePath}/api/*）`);
   }
   return dispose;
 }

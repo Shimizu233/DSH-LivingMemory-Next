@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * dsh-livingmemory · 把 tsc 产物包成宿主模块加载器吃的单文件。
+ * dsh-livingmemory-next · 把 tsc 产物包成宿主模块加载器吃的单文件。
  *
  * 输入：`.client-build/index.js`（tsconfig.client.json，CommonJS，react-jsx）
  * 输出：`dist/client.js`
@@ -108,7 +108,7 @@ function splitUseStrict(body) {
 function wrapModule(id, body, useStrict) {
   const header = [
     '/**',
-    ' * dsh-livingmemory · 浏览器侧模块（构建产物，勿手改）。',
+    ' * dsh-livingmemory-next · 浏览器侧模块（构建产物，勿手改）。',
     ' *',
     ' * 由 tools/build-client.mjs 从 .client-build/index.js 生成：',
     ' *   1. 编译产物整体放进 factory 函数体；',

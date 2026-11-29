@@ -1,4 +1,4 @@
-# DSH-LivingMemory
+# DSH-LivingMemory-Next
 
 LivingMemory 是一个本地长期记忆插件。它从对话中提炼记忆，在后续对话中自动召回相关内容，并提供记忆工具、生命周期管理和 2D/3D 知识图谱看板。
 
@@ -29,10 +29,10 @@ LivingMemory 是一个本地长期记忆插件。它从对话中提炼记忆，�
 1. 打开本仓库的 **Releases** 页面，下载与你的操作系统和 CPU 架构匹配的 ZIP，以及同名 `.sha256` 校验文件。发布文件命名为：
 
    ```text
-   <package-name>-<version>-<platform>-<arch>.zip
+   dsh-livingmemory-next-<version>-<platform>-<arch>.zip
    ```
 
-2. 按 `.sha256` 文件校验 ZIP 的 SHA256，然后解压到一个长期保留的目录，例如 `~/dsh-plugins/livingmemory/`。不要解压到临时目录，因为 DSH 会从该目录加载插件。
+2. 按 `.sha256` 文件校验 ZIP 的 SHA256，然后解压到一个长期保留的目录，例如 `~/dsh-plugins/dsh-livingmemory-next/`。不要解压到临时目录，因为 DSH 会从该目录加载插件。
 3. 确认解压后的目录包含 `package.json`、`dist/` 和生产环境 `node_modules/`。预构建包已经包含运行依赖，**不需要执行 `npm install`、`npm ci` 或 `npm run build`**。
 4. 在 DSH 中打开 **插件 / Plugins**，选择 **添加插件 / Add plugin**，添加刚才解压的目录。
 5. 启用 **LivingMemory**，然后打开 **设置 → 记忆** 完成模型与凭据配置。
@@ -44,14 +44,10 @@ LivingMemory 是一个本地长期记忆插件。它从对话中提炼记忆，�
 把下面提示词中的 `<RELEASES_URL>` 替换为本仓库 Releases 页面地址，再发给能够操作你电脑和 DSH 的 AI Agent：
 
 ```text
-请直接为我全自动安装 LivingMemory DSH 插件，不要只给我一份操作教程。插件发布页是 <RELEASES_URL>。
-
-1. 检查我的 DSH 版本是否满足发布包 package.json 中的 engines.dsh，Node.js 是否 >=22.5，并识别当前操作系统和 CPU 架构。只从上述 Releases 页面下载最新、匹配的 LivingMemory ZIP 和同名 .sha256；不要使用第三方镜像，不要在平台不匹配时改用源码构建。
-2. 校验 ZIP 的 SHA256。确认压缩包没有绝对路径、父目录穿越或链接逃逸后，解压到 ~/dsh-plugins/livingmemory/。如果这是升级，保留现有配置、数据库和密钥，不要删除旧数据。
-3. 核对 package.json 的名称和版本，并确认 dist/index.js、dist/client.js、看板资源及生产环境 node_modules 完整。这个包已经预构建，不要执行 npm install、npm ci、npm run build 或任何安装脚本。
-4. 使用 DSH 官方的本地 bundle 安装能力安装该目录；如果当前环境提供 plugin_manager，使用 install_bundle(target=<解压目录的绝对路径>)，再用 list_plugins 找到刚安装的行并按实际行 id 调 set_plugin(enabled=true)（当前通常是 include:livingmemory，但以返回结果为准）。不要手工改写 profile 的 package.json 或 cordis.patch.yml。若返回 already-installed，则保留现有安装并执行启用/重载，不要重复安装。
-5. 检查安装结果为 application=applied，确认 settings.section 中 livingmemory 为 active，并访问当前 DSH 地址下的 /livingmemory/api/stats，确认返回 HTTP 200。不要调用真实模型，不要修改现有模型、密钥、数据库或无关 profile 配置。如果必须重启 DSH，先告诉我，不要强制结束当前会话。
-6. 最后报告安装版本、解压目录、SHA256 校验结果、插件启用状态，以及是否还有需要我手动完成的步骤。
+请直接为我安装 DSH-LivingMemory-Next，不要只给教程。
+从 <RELEASES_URL> 下载最新且匹配我系统的 ZIP 和同名 .sha256，校验后解压到 ~/dsh-plugins/dsh-livingmemory-next/。
+用 DSH 官方插件管理安装并启用该目录；如果有 plugin_manager，就 install_bundle(<绝对路径>)，再按 list_plugins 返回的行 id 启用。
+最后访问 /livingmemory/api/stats，确认 HTTP 200，并告诉我安装版本与结果。无需 npm/build。
 ```
 
 ### 方式三：从源码构建

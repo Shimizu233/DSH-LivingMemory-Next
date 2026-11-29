@@ -131,7 +131,7 @@ async function main() {
   // 4) 启动
   const tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-verify-'));
   const patchFile = path.join(tmpdir, 'enable.yml');
-  fs.writeFileSync(patchFile, '- insert:\n    - id: livingmemory\n      name: dsh-livingmemory\n      config:\n        role: host\n        debug: true\n', 'utf8');
+  fs.writeFileSync(patchFile, '- insert:\n    - id: livingmemory\n      name: dsh-livingmemory-next\n      config:\n        role: host\n        debug: true\n', 'utf8');
 
   const child = spawn(process.execPath, [bin, '--profile', PROFILE, '--patch', patchFile, '--port', String(PORT), '--no-open'], {
     cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
