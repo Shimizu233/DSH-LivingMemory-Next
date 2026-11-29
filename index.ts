@@ -67,6 +67,7 @@ const Config = z.object({
   extractTriggerTurns: number(20, true, true, 1, 500), extractMaxMessages: number(80, true, true, 1, 1000),
   extractMaxBufferChars: number(12000), extractOnCompaction: bool(true), atomMaxChars: number(60),
   extractTimeoutMs: number(120000, true, true, 1000, 600000), extractWatchdogMs: number(180000),
+  extractMaxConcurrent: number(2, true, true, 1, 16),
   catchUpOnStart: bool(true), catchUpDelayMs: number(15000),
   llmRoute: text('fixed', true), llmProvider: text('openai-compatible', true),
   llmBaseUrl: text('https://api.deepseek.com/v1', true), llmModel: text('deepseek-chat', true),
@@ -145,6 +146,11 @@ function tryRequire(id) {
 
 function apply(ctx, rawConfig = {}) {
   const cfg = resolveConfig(rawConfig || {});
+  /** volatile 访问器每次读取都刷新，已创建的抽取器也持有同一配置对象。 */
+  function refreshConfig() {
+    Object.assign(cfg, resolveConfig(rawConfig || {}));
+    return cfg;
+  }
   const logger = ctx.logger || console;
 
   // Cordis 的 logger 方法依赖 this，必须 logger.info(...) 直调（别把方法抽出来）。
@@ -351,6 +357,7 @@ function apply(ctx, rawConfig = {}) {
 
   // ── 召回（引擎缺失时退化为纯 FTS）──────────────────────────
   async function searchMemory(query, sessionId, limit) {
+    refreshConfig();
     const topK = Math.max(1, Number(limit ?? cfg.recallTopK));
     const recallMod = mod('recall');
     if (modOk(recallMod) && typeof recallMod.searchMemories === 'function') {
@@ -386,6 +393,7 @@ function apply(ctx, rawConfig = {}) {
    * 现在改成异步：写失败不阻塞落库，但会在 meta 上留 vector_missing 标记 + 日志。
    */
   async function writeMemory({ content, atomType, importance, entities, sessionId, rawQuote, scope = 'global' }: any) {
+    refreshConfig();
     if (!content) return { ok: false, text: 'content 不能为空' };
     const type = atom.normalizeAtomType(atomType);
     const ttl = atom.ttlConfigFor(type);
@@ -515,11 +523,15 @@ function apply(ctx, rawConfig = {}) {
         // 所有分支的结果统一过一遍 toolSafeValue：避免任何分支把二进制/BigInt 交给 DSH。
         execute: async (args) => toolSafeValue(await (async () => {
           const action = String(args?.action || 'search');
-          const limit = Math.min(50, Math.max(1, Number(args?.limit) || 10));
+          const limit = Math.min(50, Math.max(1, Number(args?.limit ?? refreshConfig().recallTopK) || 10));
           if (action === 'search') {
             const q = String(args?.query || '').trim();
             if (!q) return { ok: false, action, text: 'query 不能为空' };
             const { hits } = await searchMemory(q, null, limit);
+            const recallForAccess = mod('recall');
+            if (modOk(recallForAccess) && typeof recallForAccess.recordAccess === 'function') {
+              try { recallForAccess.recordAccess(db, hits.map((h) => h.id)); } catch { /* 强化失败不影响显式检索 */ }
+            }
             const block = formatRecallBlock(hits, { tokenBudget: 2000 });
             const items = hits.map((h) => ({ id: h.id, score: Number(h.score?.toFixed?.(4) ?? h.score), content: h.memory?.content, type: h.memory?.atom_type }));
             return { ok: true, action, text: block.text || '（没有命中）', items };
@@ -700,10 +712,6 @@ function apply(ctx, rawConfig = {}) {
           db.prepare('INSERT INTO recall_log(session_id, query, hit_count, injected_chars, top_score, created_at) VALUES(?,?,?,?,?,?)')
             .run(sid, query.slice(0, 500), hits.length, block.chars, Number(hits[0]?.score ?? 0), Date.now() / 1000);
         } catch { /* 遥测失败不影响注入 */ }
-        const recallForAccess = mod('recall');
-        if (modOk(recallForAccess) && typeof recallForAccess.recordAccess === 'function') {
-          try { recallForAccess.recordAccess(db, hits.map((h) => h.id)); } catch { /* ignore */ }
-        }
         log.debug(`[livingmemory] recall ${hits.length} hits, ${block.chars} chars, ${Date.now() - started}ms`);
         return {
           ...decision,
@@ -727,10 +735,20 @@ function apply(ctx, rawConfig = {}) {
   if (cfg.capture && typeof ctx.on === 'function') {
     const pendingTurns = new Map();
     const extractRunning = new Set();
+    const extractWaiting = [];
+    const maxConcurrent = Math.max(1, Math.min(16, Number(cfg.extractMaxConcurrent) || 2));
 
     kickExtract = (sid, { force = false, reason = 'threshold' }: any = {}) => {
+      refreshConfig();
       const ex = getExtractor();
       if (!ex || !sid || extractRunning.has(sid)) return;
+      if (extractRunning.size >= maxConcurrent) {
+        const queued = extractWaiting.find(item => item.sid === sid);
+        if (queued) { queued.force = queued.force || force; queued.reason = reason; }
+        else extractWaiting.push({ sid, force, reason });
+        appendExtractLog({ ev: 'extract-queued', sid, reason, active: extractRunning.size, waiting: extractWaiting.length });
+        return;
+      }
       extractRunning.add(sid);
       const startedAt = Date.now();
       const watchdogMs = Math.max(5000, Number(cfg.extractWatchdogMs) || 180000);
@@ -741,6 +759,8 @@ function apply(ctx, rawConfig = {}) {
         settled = true;
         extractRunning.delete(sid);
         appendExtractLog({ ...record, sid, reason, ms: Date.now() - startedAt });
+        const queued = extractWaiting.shift();
+        if (queued) setTimeout(() => { kickExtract(queued.sid, { force: queued.force, reason: queued.reason }); }, 0);
       };
       const watchdog = setTimeout(() => {
         finish({ ev: 'extract-timeout', watchdogMs });
@@ -778,8 +798,16 @@ function apply(ctx, rawConfig = {}) {
           } else if (event.type === 'assistant/message') {
             const msg = event.data?.message ?? event.data;
             const text = textOf(msg);
-            if (!text.trim()) return;
-            dbmod.appendMessage(db, { session_id: sid, role: 'assistant', content: text, timestamp: Date.now() / 1000, metadata: { source: 'model' } });
+            const toolCalls = Array.isArray(msg?.content)
+              ? msg.content.filter(block => block?.type === 'tool-call' && block.name).map(block => String(block.name))
+              : [];
+            if (!text.trim() && toolCalls.length === 0) return;
+            dbmod.appendMessage(db, {
+              session_id: sid, role: 'assistant', content: text, timestamp: Date.now() / 1000,
+              metadata: { source: 'model', ...(toolCalls.length ? { tool_calls: toolCalls, tool_round: true } : {}) },
+            });
+            // 工具轮次保留原文与工具名，但不推进普通对话抽取阈值。
+            if (toolCalls.length) return;
             const n = (pendingTurns.get(sid) || 0) + 1;
             pendingTurns.set(sid, n);
             if (n >= Math.max(1, cfg.extractTriggerTurns)) {

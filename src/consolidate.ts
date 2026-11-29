@@ -29,6 +29,7 @@ const { tokenizeForIndex } = require('./jieba');
 const { writePatrolLog } = require('./decay');
 
 const DEDUPE_STATUSES = Object.freeze(['active', 'dormant']);
+let consolidationRunning = false;
 const DEFAULT_SCAN_LIMIT = 500;
 // 数值冲突只在「量词/时间语境」下成立：3点 vs 4点算矛盾，第3条 vs 第4条不算
 // （序号/工单号这类标识符不构成事实冲突）。
@@ -315,6 +316,16 @@ function pickKeeper(a, b) {
  *            groups:number, totalSuperseded:number, details:object}}
  */
 function consolidate(db, cfg: any = {}, { nowSec, limit, logger, dryRun = false }: any = {}) {
+  if (consolidationRunning) return { skipped: true, reason: 'already_running' };
+  consolidationRunning = true;
+  try {
+    return consolidateUnsafe(db, cfg, { nowSec, limit, logger, dryRun });
+  } finally {
+    consolidationRunning = false;
+  }
+}
+
+function consolidateUnsafe(db, cfg: any = {}, { nowSec, limit, logger, dryRun = false }: any = {}) {
   const log = logger || noopLogger;
   const now = num(nowSec, dbm.nowSec());
   const maxRows = Math.max(1, num(limit, num(cfg.consolidateScanLimit, DEFAULT_SCAN_LIMIT)));

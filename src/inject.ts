@@ -5,6 +5,7 @@
  */
 
 const { estimateTokens } = require('./llm');
+const { normalizeTimestampSeconds } = require('./time');
 
 const HEADER = '<RAG-Faiss-Memory>'; // 与上游 core/base/constants.py 保持一致
 const FOOTER = '</RAG-Faiss-Memory>';
@@ -78,9 +79,9 @@ function clip(s, n) {
 }
 
 function ageLabel(tsSec, nowSec) {
-  const now = Number(nowSec ?? Date.now() / 1000);
-  const t = Number(tsSec);
-  if (!Number.isFinite(t) || t <= 0) return '';
+  const now = normalizeTimestampSeconds(nowSec) ?? Date.now() / 1000;
+  const t = normalizeTimestampSeconds(tsSec);
+  if (t === null) return '';
   const days = Math.max(0, (now - t) / 86400);
   if (days < 1) return '今天';
   if (days < 2) return '昨天';

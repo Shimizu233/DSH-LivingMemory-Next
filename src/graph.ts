@@ -12,23 +12,27 @@
  *   - core/models/graph_models.py（node_key = `type:canonical`，edge_key 含 memory_id）
  *   - core/managers/graph_memory_manager.py（按记忆整体重建：先删后写）
  *
- * 与上游的差异（受本仓库 src/db.js 的 DDL 约束）：
+ * 与上游的差异（受本仓库 DDL 约束）：
  *   1. FTS 表名为 graph_entries_fts(content, entry_id UNINDEXED)，不是上游的
  *      livingmemory_graph_entries_fts；两列顺序也不同，这里按本仓库 DDL 写入。
- *   2. graph_entries_fts 里存的是 jieba 分词后的文本（同 memories_fts 的做法）。
- *      上游用 trigram tokenizer 直接存原文即可匹配中文，本仓库 schema 是
- *      unicode61，中文整句会变成一个 token，只有先分词才能被 MATCH 命中。
+ *   2. graph_entries_fts 里存的是 CJK「单字 + 相邻二字组」词元（同上游
+ *      GraphStore._tokenize_cjk_text 的口径，实现见 src/db.js tokenizeCjkText）。
+ *      unicode61 会把整句中文当成一个词元，只有展开成 n-gram 才能被短词命中；
+ *      旧库的那份词元由 src/db.js 的幂等回填（meta.graph_fts_version）升级。
  *      原文仍完整保存在 graph_entries.content。
  *   3. 上游的 trigram 节点 FTS 表（livingmemory_graph_nodes_fts）与影子库重建未移植：
- *      节点匹配用 canonical_value/node_value 的 LIKE 扫描（同上游的降级路径）。
+ *      节点匹配用 canonical_value 的 LIKE 扫描（同上游的降级路径）。
  *   4. upstram 的 Personalized PageRank 并不存在于 Python 版（那是本移植新增的
  *      图通道打分器），语义沿用「以种子节点为重启分布的有偏随机游走」。
+ *   5. 所有打分/截断的并列项一律用**稳定业务键**（node_key / memory_id /
+ *      content / entry_key）兜底，不用物理 id —— 物理 id 取决于插入顺序，
+ *      库重建或迁移后同分项的先后会漂移（上游 #451 的同一问题）。
  *
  * 上游为 AGPL-3.0，本仓库同为 AGPL-3.0。
  */
 
 const crypto = require('node:crypto');
-const { tokenizeForIndex } = require('./jieba');
+const dbm = require('./db');
 
 const DEFAULT_DAMPING = 0.85;
 const DEFAULT_ITERS = 20;
@@ -36,6 +40,10 @@ const DEFAULT_PPR_LIMIT = 5000;
 const NODE_WEIGHT_ENTRY = 1;
 const NODE_WEIGHT_MEMORY = 0.75;
 const NODE_WEIGHT_DEGREE = 0.35;
+/** 扩展候选先按 N 倍 limit 取回再精算/截断，避免多路径命中被过早截掉。 */
+const EXPANSION_OVERFETCH = 3;
+/** 单条 SQL 里 IN (...) 的参数上限（保守值，避开 SQLite 变量数限制）。 */
+const SQL_CHUNK = 400;
 
 // 首尾标点（同 upstream EntityResolver._edge_punctuation_re）
 const EDGE_PUNCT_CLASS = '\\s,.;:!?\'"，。；：！？、（）()[\\]{}<>《》';
@@ -134,6 +142,7 @@ function clamp01(n) {
 /**
  * 插入或更新一个节点并返回 id（同 upstream _upsert_node）。
  * 冲突时只更新 node_value/metadata/updated_at，canonical_value 由 node_key 保证。
+ * @returns {number|null}
  */
 function upsertNode(db, node, now = nowIso()) {
   const nodeKey = node.nodeKey || makeNodeKey(node.type, node.value);
@@ -161,6 +170,10 @@ function upsertNode(db, node, now = nowIso()) {
 /**
  * 插入或更新一条边（同 upstream _add_edge）：
  * 先按 edge_key 精确命中，再按「同源同目标同关系」做跨记忆语义合并（EMA 置信度）。
+ *
+ * 语义合并只在**同一条记忆**内进行：跨记忆合并会让 A 记忆的边被 B 记忆的
+ * 写入顺手改掉权重，而 B 的删除又会把这条边整条删掉（A 的图结构被误伤）。
+ * 上游的跨记忆合并依赖「按记忆先删后写」，本仓库是增量写，必须按 memory 隔离。
  */
 function addEdge(db, edge, now = nowIso()) {
   const exact = db.prepare('SELECT id FROM graph_edges WHERE edge_key = ?').get(edge.edgeKey);
@@ -173,8 +186,9 @@ function addEdge(db, edge, now = nowIso()) {
   }
 
   const semantic = db.prepare(`SELECT id, confidence, weight FROM graph_edges
-      WHERE source_node_id = ? AND target_node_id = ? AND relation_type = ?
-      ORDER BY id ASC LIMIT 1`).get(edge.sourceNodeId, edge.targetNodeId, edge.relationType);
+      WHERE source_node_id = ? AND target_node_id = ? AND relation_type = ? AND source_memory_id = ?
+      ORDER BY edge_key ASC LIMIT 1`)
+    .get(edge.sourceNodeId, edge.targetNodeId, edge.relationType, edge.memoryId);
   if (semantic) {
     const oldConf = Number(semantic.confidence || 0.8);
     const oldWeight = Number(semantic.weight || 1.0);
@@ -215,6 +229,9 @@ function addEdge(db, edge, now = nowIso()) {
 /**
  * 插入或更新一个可检索条目（同 upstream _add_entry）。
  * 已存在时先清 FTS/节点关联再重建，保证内容与关系同步。
+ *
+ * 词元用 dbm.tokenizeCjkText（CJK 单字 + 相邻二字组），与 src/db.js 的
+ * 回填/迁移保持同一口径 —— 两处口径一旦不一致，旧库回填后就再也命不中新写入。
  */
 function addEntry(db, entry, now = nowIso()) {
   const existing = db.prepare('SELECT id FROM graph_entries WHERE entry_key = ?').get(entry.entryKey);
@@ -259,7 +276,7 @@ function addEntry(db, entry, now = nowIso()) {
     entryId = Number(info.lastInsertRowid);
   }
 
-  const tokens = tokenizeForIndex(entry.content);
+  const tokens = dbm.tokenizeCjkText(entry.content);
   if (tokens) db.prepare('INSERT INTO graph_entries_fts(content, entry_id) VALUES (?, ?)').run(tokens, entryId);
 
   const stmt = db.prepare('INSERT OR IGNORE INTO graph_entry_nodes(entry_id, node_id) VALUES (?, ?)');
@@ -323,6 +340,34 @@ function upsertEntities(db, {
 }: any = {}) {
   const mid = Number(memoryId);
   if (!Number.isFinite(mid)) throw new TypeError('upsertEntities: memoryId 必须是数字');
+  // 节点 / 边 / 条目 / FTS 必须整体成功：中途失败会留下「有边没条目」或
+  // 「条目没进 FTS」的半成品，图谱检索要么命中不了、要么命中到空壳记忆。
+  return dbm.transaction(db, () => upsertEntitiesInTx(db, {
+    memoryId: mid,
+    entities,
+    sessionId,
+    personaId,
+    relationEdges,
+    content,
+    summary,
+    importance,
+    atomType,
+  }));
+}
+
+/** upsertEntities 的事务内实现：事务边界由调用方提供。 */
+function upsertEntitiesInTx(db, {
+  memoryId,
+  entities = [],
+  sessionId = null,
+  personaId = null,
+  relationEdges = [],
+  content = '',
+  summary,
+  importance = 0.5,
+  atomType = null,
+}: any) {
+  const mid = Number(memoryId);
   const now = nowIso();
   const summaryText = String(summary ?? content ?? '').trim();
   const importanceValue = Number.isFinite(Number(importance)) ? clamp01(importance) : 0.5;
@@ -482,6 +527,125 @@ function baseEntryMetadata(memoryId, sessionId, personaId, importance, summary, 
   };
 }
 
+// ── 删除 / 孤儿清理（事务内辅助）───────────────────────────
+
+function chunked(items, size = SQL_CHUNK) {
+  const out = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+/**
+ * 删掉一组记忆的条目（含 FTS、条目-节点关联）与边，**不提交也不清节点**。
+ *
+ * 返回的 candidateNodeIds 就是「本次涉及」的节点集合：这些记忆的条目挂过的节点
+ * 加上这些记忆的边两端 —— 只有它们可能因为这批删除变成孤儿。
+ *
+ * @returns {{entryIds:number[], vectorDocIds:number[], candidateNodeIds:Set<number>, deletedEdges:number}}
+ */
+function removeMemoryRows(db, memoryIds) {
+  const ids = [...new Set(memoryIds.map(Number).filter(Number.isFinite))];
+  const entryIds = [];
+  const vectorDocIds = [];
+  const candidateNodeIds = new Set();
+  let deletedEdges = 0;
+  if (!ids.length) return { entryIds, vectorDocIds, candidateNodeIds, deletedEdges };
+
+  for (const batch of chunked(ids)) {
+    const placeholders = batch.map(() => '?').join(',');
+
+    // 1) 先把边两端收进候选集（边删掉之后就查不到了）
+    const edges = db.prepare(`SELECT source_node_id, target_node_id FROM graph_edges
+        WHERE source_memory_id IN (${placeholders})`).all(...batch);
+    for (const row of edges) {
+      candidateNodeIds.add(Number(row.source_node_id));
+      candidateNodeIds.add(Number(row.target_node_id));
+    }
+
+    // 2) 条目：id + vector_doc_id（后者交调用方在提交后清向量层）
+    const entries = db.prepare(`SELECT id, vector_doc_id FROM graph_entries
+        WHERE source_memory_id IN (${placeholders}) ORDER BY id`).all(...batch);
+    for (const row of entries) {
+      entryIds.push(Number(row.id));
+      if (row.vector_doc_id !== null && row.vector_doc_id !== undefined) {
+        vectorDocIds.push(Number(row.vector_doc_id));
+      }
+    }
+
+    // 3) 条目-节点关联也要先收进候选集，然后按条目批量删
+    const freshEntries = entries.map((row) => Number(row.id));
+    for (const entryBatch of chunked(freshEntries)) {
+      const ph = entryBatch.map(() => '?').join(',');
+      const linked = db.prepare(`SELECT DISTINCT node_id FROM graph_entry_nodes WHERE entry_id IN (${ph})`)
+        .all(...entryBatch);
+      for (const row of linked) candidateNodeIds.add(Number(row.node_id));
+      db.prepare(`DELETE FROM graph_entries_fts WHERE entry_id IN (${ph})`).run(...entryBatch);
+      db.prepare(`DELETE FROM graph_entry_nodes WHERE entry_id IN (${ph})`).run(...entryBatch);
+      db.prepare(`DELETE FROM graph_entries WHERE id IN (${ph})`).run(...entryBatch);
+    }
+
+    // 4) 边
+    deletedEdges += Number(
+      db.prepare(`DELETE FROM graph_edges WHERE source_memory_id IN (${placeholders})`).run(...batch).changes || 0,
+    );
+  }
+
+  return { entryIds, vectorDocIds, candidateNodeIds, deletedEdges };
+}
+
+/**
+ * 只删候选集里「已经没有任何引用」的节点并返回被删的 id。
+ *
+ * 三个 NOT EXISTS 分别对应边的出/入和条目关联（三处都有索引，
+ * graph_entry_nodes(node_id) 见 src/db.js 的 GRAPH_INDEX_DDL）。
+ */
+function pruneOrphanNodes(db, candidateNodeIds) {
+  const ids = [...new Set([...candidateNodeIds].filter(Number.isFinite))];
+  const removed = [];
+  for (const batch of chunked(ids)) {
+    const ph = batch.map(() => '?').join(',');
+    const orphans = db.prepare(`SELECT id FROM graph_nodes AS gn
+        WHERE gn.id IN (${ph})
+          AND NOT EXISTS (SELECT 1 FROM graph_edges WHERE source_node_id = gn.id)
+          AND NOT EXISTS (SELECT 1 FROM graph_edges WHERE target_node_id = gn.id)
+          AND NOT EXISTS (SELECT 1 FROM graph_entry_nodes WHERE node_id = gn.id)
+        ORDER BY gn.id`).all(...batch).map((row) => Number(row.id));
+    if (!orphans.length) continue;
+    const oph = orphans.map(() => '?').join(',');
+    db.prepare(`DELETE FROM graph_nodes WHERE id IN (${oph})`).run(...orphans);
+    removed.push(...orphans);
+  }
+  return removed;
+}
+
+/**
+ * 原子替换一个记忆的图谱：删旧痕迹 + 清旧孤儿 + 写新结构，一个事务。
+ *
+ * 供「正文变更后重建图谱」使用（resummarize 路径）：旧实现是
+ * deleteMemoryGraph 与 upsertEntities 两个独立事务，中间失败会让这条记忆
+ * 在图谱里彻底消失。
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {Record<string, any>} o - 同 upsertEntities 的参数（必填 memoryId）
+ * @returns {{removed:{vectorDocIds:number[],entryIds:number[],nodes:number,edges:number},
+ *            result:ReturnType<typeof upsertEntitiesInTx>}}
+ */
+function replaceMemoryGraph(db, o = {}) {
+  const mid = Number((o as any)?.memoryId);
+  if (!Number.isFinite(mid)) throw new TypeError('replaceMemoryGraph: memoryId 必须是数字');
+  return dbm.transaction(db, () => {
+    const { entryIds, vectorDocIds, candidateNodeIds, deletedEdges } = removeMemoryRows(db, [mid]);
+    const removedNodes = pruneOrphanNodes(db, candidateNodeIds);
+    const result = upsertEntitiesInTx(db, { ...o, memoryId: mid });
+    return {
+      removed: {
+        vectorDocIds, entryIds, nodes: removedNodes.length, edges: deletedEdges,
+      },
+      result,
+    };
+  });
+}
+
 function resolveEndpointKey(endpoint, nodeMap, nodeIds) {
   if (endpoint === null || endpoint === undefined) return '';
   if (typeof endpoint === 'object') {
@@ -513,62 +677,180 @@ function resolveEndpointKey(endpoint, nodeMap, nodeIds) {
 
 /**
  * 删除一个记忆在图谱里的全部痕迹（同 upstream delete_memory）：
- * 条目 + FTS + 条目节点关联 + 边，最后清理孤立节点。
+ * 条目 + FTS + 条目节点关联 + 边，最后清理**本次涉及**的孤立节点。
  *
- * @returns {{deletedEntries:number,deletedEdges:number,deletedNodes:number}}
+ * R05 的三条约束：
+ *   1. 全程一个写事务：半删会留下「边没了、条目还在」这类不可自愈的残骸；
+ *   2. 孤儿清理只看候选集（本记忆条目挂过的节点 + 本记忆边的两端），不再做
+ *      全表 NOT IN —— 旧实现一次删除要扫全库，且会把别的记忆误删的节点一起带走；
+ *   3. 返回被删条目挂过的 vector_doc_id，交给调用方在图谱事务**提交后**找向量层
+ *      清理，避免把外部调用塞进写事务。
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {number} memoryId
+ * @returns {{deletedEntries:number,deletedEdges:number,deletedNodes:number,
+ *            vectorDocIds:number[],entryIds:number[]}}
  */
 function deleteMemoryGraph(db, memoryId) {
   const mid = Number(memoryId);
-  const entries = db.prepare('SELECT id FROM graph_entries WHERE source_memory_id = ?').all(mid);
-  const entryIds = entries.map((r) => Number(r.id));
-  for (const entryId of entryIds) {
-    db.prepare('DELETE FROM graph_entries_fts WHERE entry_id = ?').run(entryId);
-    db.prepare('DELETE FROM graph_entry_nodes WHERE entry_id = ?').run(entryId);
-    db.prepare('DELETE FROM graph_entries WHERE id = ?').run(entryId);
-  }
-  const edges = db.prepare('DELETE FROM graph_edges WHERE source_memory_id = ?').run(mid);
-  const nodes = db.prepare(`DELETE FROM graph_nodes
-      WHERE id NOT IN (
-        SELECT source_node_id FROM graph_edges
-        UNION SELECT target_node_id FROM graph_edges
-        UNION SELECT node_id FROM graph_entry_nodes
-      )`).run();
-  return {
-    deletedEntries: entryIds.length,
-    deletedEdges: Number(edges.changes || 0),
-    deletedNodes: Number(nodes.changes || 0),
+  if (!Number.isFinite(mid)) return {
+    deletedEntries: 0, deletedEdges: 0, deletedNodes: 0, vectorDocIds: [], entryIds: [],
   };
+  return dbm.transaction(db, () => {
+    const { entryIds, vectorDocIds, candidateNodeIds, deletedEdges } = removeMemoryRows(db, [mid]);
+    const deletedNodes = pruneOrphanNodes(db, candidateNodeIds);
+    return {
+      deletedEntries: entryIds.length,
+      deletedEdges,
+      deletedNodes: deletedNodes.length,
+      vectorDocIds,
+      entryIds,
+    };
+  });
 }
 
 // ── 查询 ─────────────────────────────────────────────────
 
 /**
- * 按查询词匹配图谱节点（同 upstream search_nodes_by_tokens 的 LIKE 降级路径）。
+ * 构建「排除非召回态记忆」的 SQL 片段（O23：归档过滤下沉到 SQL）。
+ *
+ * 用**排除式**判定（同 upstream `_archived_memory_exclusion`）：只剔除
+ * 「memories 里有行、且 status ∉ statuses」的源记忆；
+ * 记忆表里查不到的 source_memory_id **不排除**（重建影子库、部分迁移、
+ * 老库缺 memories 行时，图谱条目照样可召回）。
+ *
+ * 注意这里用的是「允许集合」而不是「归档状态黑名单」：dormant 这类可逆状态
+ * 不在黑名单里，但只召回 active 时同样必须被排除。
+ *
+ * 为什么不用白名单 `IN (SELECT ... WHERE status IN ...)`：那会把「查不到记忆行」
+ * 一起排除，图谱直接退化；而且与召回链路其它路「找不到行就跳过这一路」的口径
+ * 不一致，会出现「图里有条目却永远召不回」的死角。
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} column - 源记忆 id 列（如 'ge.source_memory_id'）
+ * @param {string[]|null} statuses - 允许的记忆状态；空数组 = 不过滤
+ * @returns {string} 形如 ` AND <col> NOT IN (SELECT ...)`，无需过滤时返回 ''
+ */
+function archiveFilterSql(db, column, statuses) {
+  const allowed = normalizeStatuses(statuses);
+  if (!allowed.length) return '';
+  const placeholders = allowed.map(() => '?').join(',');
+  // 必须用 NOT EXISTS 而不是 `NOT IN (SELECT ...)`：
+  // 子查询一旦出现 NULL（LEFT JOIN 出来的源记忆、或 memories.id 为 NULL 的行），
+  // `x NOT IN (...)` 就退化成 UNKNOWN 而把所有行都过滤掉 —— 归档过滤会变成「全空召回」。
+  return ` AND NOT EXISTS (SELECT 1 FROM memories m
+      WHERE m.id = ${column} AND COALESCE(m.status, 'active') NOT IN (${placeholders}))`;
+}
+
+function archiveFilterParams(statuses): string[] {
+  return normalizeStatuses(statuses);
+}
+
+/** 统一成「非空字符串数组」；null/空 → []（= 不过滤）。 */
+function normalizeStatuses(statuses) {
+  const list = (Array.isArray(statuses) ? statuses : (statuses === null || statuses === undefined ? [] : [statuses]))
+    .map((s) => String(s || '').trim())
+    .filter(Boolean);
+  return [...new Set(list)];
+}
+
+/**
+ * 把查询词展开成 bigram FTS 的 MATCH 表达式：长词按相邻二字组展开
+ * （同上游 GraphKeywordRetriever 的展开思路 —— 词元是按二字组建的，
+ * 3 字以上的词必须拆开才命中），单字/含标点的词直接引号包裹。
+ * @param {string[]} tokens
+ * @returns {string|null}
+ */
+function toEntryFtsQuery(tokens) {
+  const terms = [];
+  for (const raw of Array.isArray(tokens) ? tokens : []) {
+    const token = String(raw || '').trim();
+    if (!token) continue;
+    const groups = token.match(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/g) || [];
+    const cjk = groups.join('');
+    if (cjk && cjk.length === token.length && cjk.length > 2) {
+      for (let i = 0; i + 1 < cjk.length; i++) terms.push(cjk.slice(i, i + 2));
+      continue;
+    }
+    terms.push(token);
+  }
+  const unique = [...new Set(terms)].filter((t) => /[\p{L}\p{N}]/u.test(t));
+  if (!unique.length) return null;
+  return unique.map((t) => '"' + t.replace(/"/g, '""') + '"').join(' OR ');
+}
+
+/**
+ * 按查询词匹配图谱节点（同 upstream search_nodes_by_tokens）。
+ *
+ * 召回优先走 FTS（graph_entries_fts 的 bigram 词元，R06）：中文短词（人名、
+ * 地名、两字实体）在 unicode61 下的 LIKE 只能全表扫，且旧库回填前命中不了。
+ * FTS 命中不足 limit 时才用 LIKE 兜底（同上游的降级路径），两者按
+ * (canonical 长度, node_key) 稳定排序 —— 顺序与物理 id / 插入顺序无关（R04）。
+ *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string[]} tokens
- * @param {{limit?:number}} [opts]
+ * @param {{limit?:number, statuses?:string[]|null}} [opts]
  * @returns {Array<{id:number,nodeKey:string,nodeType:string,value:string,canonicalValue:string,metadata:Record<string, any>}>}
  */
-function matchNodeIds(db, tokens, { limit = 24 }: any = {}) {
+function matchNodeIds(db, tokens, { limit = 24, statuses = null }: any = {}) {
+  const maxItems = Math.max(1, Number(limit) || 24);
   const normalized = [...new Set((Array.isArray(tokens) ? tokens : [])
     .map((t) => String(t || '').trim())
     .filter(Boolean))].slice(0, 16);
   if (!normalized.length) return [];
 
-  const clauses = [];
-  const params = [];
-  for (const token of normalized) {
-    const escaped = token.replace(/[%_\\]/g, (m) => `\\${m}`);
-    clauses.push("canonical_value LIKE ? ESCAPE '\\'");
-    params.push(`%${escaped}%`);
-  }
-  const rows = db.prepare(`SELECT id, node_key, node_type, node_value, canonical_value, metadata
-      FROM graph_nodes
-      WHERE ${clauses.join(' OR ')}
-      ORDER BY LENGTH(canonical_value) ASC, id ASC
-      LIMIT ?`).all(...params, Math.max(1, Number(limit) || 24));
+  const rowsById = new Map();
+  const collect = (rows) => {
+    for (const row of rows) rowsById.set(Number(row.id), row);
+  };
 
-  return rows.map((row) => ({
+  // (a) FTS：节点 -> 条目 -> 条目节点（同上游的 bigram 节点索引意图）
+  const ftsQuery = toEntryFtsQuery(normalized);
+  if (ftsQuery) {
+    const archiveSql = archiveFilterSql(db, 'ge.source_memory_id', statuses);
+    try {
+      collect(db.prepare(`SELECT DISTINCT gn.id, gn.node_key, gn.node_type, gn.node_value,
+            gn.canonical_value, gn.metadata
+          FROM graph_entries_fts f
+          JOIN graph_entries ge ON ge.id = f.entry_id
+          JOIN graph_entry_nodes gen ON gen.entry_id = ge.id
+          JOIN graph_nodes gn ON gn.id = gen.node_id
+          WHERE graph_entries_fts MATCH ?${archiveSql}`)
+        .all(ftsQuery, ...archiveFilterParams(statuses)));
+    } catch { /* FTS 表达式异常不阻断召回，退回 LIKE */ }
+  }
+
+  // (b) LIKE 兜底（旧库回填前、以及 FTS 覆盖不到的构造词）
+  if (rowsById.size < maxItems) {
+    const clauses = [];
+    const params = [];
+    for (const token of normalized) {
+      const escaped = token.replace(/[%_\\]/g, (m) => `\\${m}`);
+      clauses.push("gn.canonical_value LIKE ? ESCAPE '\\'");
+      params.push(`%${escaped}%`);
+    }
+    const archiveSql = archiveFilterSql(db, 'ge.source_memory_id', statuses);
+    // 有归档过滤时，LIKE 也按「该节点的至少一条条目满足过滤」判断。
+    // 参数按 SQL 出现顺序拼接：WHERE(...LIKE...) 在前，子查询参数在后。
+    const archiveJoin = archiveSql
+      ? ` AND gn.id IN (SELECT gen.node_id FROM graph_entry_nodes gen
+            JOIN graph_entries ge ON ge.id = gen.entry_id
+            WHERE 1 = 1${archiveSql})`
+      : '';
+    const sql = `SELECT gn.id, gn.node_key, gn.node_type, gn.node_value, gn.canonical_value, gn.metadata
+        FROM graph_nodes gn
+        WHERE (${clauses.join(' OR ')})${archiveJoin}
+        ORDER BY LENGTH(gn.canonical_value) ASC, gn.node_key ASC
+        LIMIT ?`;
+    const likeParams = [...params, ...archiveFilterParams(statuses), maxItems];
+    collect(db.prepare(sql).all(...likeParams));
+  }
+
+  return [...rowsById.values()]
+    .sort((a, b) => String(a.canonical_value).length - String(b.canonical_value).length
+      || String(a.node_key).localeCompare(String(b.node_key), 'en'))
+    .slice(0, maxItems)
+    .map((row) => ({
     id: Number(row.id),
     nodeKey: row.node_key,
     nodeType: row.node_type,
@@ -580,16 +862,26 @@ function matchNodeIds(db, tokens, { limit = 24 }: any = {}) {
 
 /**
  * 命中节点 -> 关联条目 -> 源记忆（同 upstream get_entries_for_node_ids）。
+ *
+ * 排序：命中节点数降序 → 源记忆 id 降序 → 内容降序（业务键，稳定）；
+ * 物理 entry.id 只用于最后兜底等价，不参与主序（R04）。
+ *
  * @returns {Array<{entryId:number,memoryId:number,score:number,hitCount:number,
  *                  entryType:string,relationType:string|null,content:string,metadata:object}>}
  */
-function entriesForNodeIds(db, nodeIds, { limit = 36, sessionId = null }: any = {}) {
+function entriesForNodeIds(db, nodeIds, { limit = 36, sessionId = null, statuses = null }: any = {}) {
   const ids = [...new Set((Array.isArray(nodeIds) ? nodeIds : []).map(Number).filter(Number.isFinite))];
   if (!ids.length) return [];
   const placeholders = ids.map(() => '?').join(',');
-  const filters = [];
-  const params = [...ids];
+  const filters: string[] = [];
+  const params: any[] = [...ids];
   if (sessionId) { filters.push('ge.session_id = ?'); params.push(sessionId); }
+  const archiveSql = archiveFilterSql(db, 'ge.source_memory_id', statuses);
+  if (archiveSql) {
+    filters.push(archiveSql.replace(/^\s*AND\s*/, ''));
+    // 必须无条件 push：filter 里只要有 `?`，位次就不能因为「参数为空」而整体前移
+    params.push(...archiveFilterParams(statuses));
+  }
   const where = filters.length ? `AND ${filters.join(' AND ')}` : '';
 
   const rows = db.prepare(`SELECT ge.id, ge.source_memory_id, ge.content, ge.metadata,
@@ -598,7 +890,7 @@ function entriesForNodeIds(db, nodeIds, { limit = 36, sessionId = null }: any = 
       JOIN graph_entries ge ON ge.id = gen.entry_id
       WHERE gen.node_id IN (${placeholders}) ${where}
       GROUP BY ge.id
-      ORDER BY hit_count DESC, ge.id DESC
+      ORDER BY hit_count DESC, ge.source_memory_id DESC, ge.content DESC
       LIMIT ?`).all(...params, Math.max(1, Number(limit) || 36));
 
   return rows.map((row) => {
@@ -618,24 +910,34 @@ function entriesForNodeIds(db, nodeIds, { limit = 36, sessionId = null }: any = 
 
 /**
  * 一跳邻居节点（双向、按权重和降序，同 upstream get_neighbor_node_ids）。
+ * 并列项按 node_key 排序（业务键），不按物理 node id —— 邻接集合在
+ * 重建/迁移后必须一致（R04）。
  * @returns {number[]}
  */
-function neighbourNodeIds(db, nodeIds, { limit = 48 }: any = {}) {
+function neighbourNodeIds(db, nodeIds, { limit = 48, statuses = null }: any = {}) {
   const ids = [...new Set((Array.isArray(nodeIds) ? nodeIds : []).map(Number).filter(Number.isFinite))];
   if (!ids.length) return [];
   const placeholders = ids.map(() => '?').join(',');
-  const rows = db.prepare(`SELECT neighbor_id, SUM(edge_weight) AS total_weight
+  // 边的归档过滤只能看「边自己的来源记忆」：边的源记忆归档后整条边不再参与扩散
+  const archiveSql = archiveFilterSql(db, 'source_memory_id', statuses);
+  const archiveParams = archiveSql ? archiveFilterParams(statuses) : [];
+  const rows = db.prepare(`SELECT agg.neighbor_id, agg.total_weight, COALESCE(gn.node_key, '') AS node_key
       FROM (
-        SELECT target_node_id AS neighbor_id, weight AS edge_weight
-        FROM graph_edges WHERE source_node_id IN (${placeholders}) AND status = 'active'
-        UNION ALL
-        SELECT source_node_id AS neighbor_id, weight AS edge_weight
-        FROM graph_edges WHERE target_node_id IN (${placeholders}) AND status = 'active'
-      )
-      WHERE neighbor_id NOT IN (${placeholders})
-      GROUP BY neighbor_id
-      ORDER BY total_weight DESC, neighbor_id ASC
-      LIMIT ?`).all(...ids, ...ids, ...ids, Math.max(1, Number(limit) || 48));
+        SELECT neighbor_id, SUM(edge_weight) AS total_weight
+        FROM (
+          SELECT target_node_id AS neighbor_id, weight AS edge_weight
+          FROM graph_edges WHERE source_node_id IN (${placeholders}) AND status = 'active'${archiveSql}
+          UNION ALL
+          SELECT source_node_id AS neighbor_id, weight AS edge_weight
+          FROM graph_edges WHERE target_node_id IN (${placeholders}) AND status = 'active'${archiveSql}
+        )
+        WHERE neighbor_id NOT IN (${placeholders})
+        GROUP BY neighbor_id
+      ) agg
+      LEFT JOIN graph_nodes gn ON gn.id = agg.neighbor_id
+      ORDER BY agg.total_weight DESC, node_key ASC
+      LIMIT ?`)
+    .all(...ids, ...archiveParams, ...ids, ...archiveParams, ...ids, Math.max(1, Number(limit) || 48));
   return rows.map((row) => Number(row.neighbor_id));
 }
 
@@ -652,36 +954,52 @@ function personalizedPageRank(db, seedNodeIds, {
   damping = DEFAULT_DAMPING,
   iters = DEFAULT_ITERS,
   limit = DEFAULT_PPR_LIMIT,
+  statuses = null,
 }: any = {}) {
   const seeds = [];
   for (const raw of Array.isArray(seedNodeIds) ? seedNodeIds : []) {
     if (typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw))) {
-      seeds.push(Number(raw));
+      const row = db.prepare('SELECT id, node_key FROM graph_nodes WHERE id = ?').get(Number(raw));
+      if (row) seeds.push({ id: Number(row.id), key: String(row.node_key || '') });
       continue;
     }
     if (typeof raw === 'string' && raw) {
-      const row = db.prepare('SELECT id FROM graph_nodes WHERE node_key = ?').get(raw);
-      if (row) seeds.push(Number(row.id));
+      const row = db.prepare('SELECT id, node_key FROM graph_nodes WHERE node_key = ?').get(raw);
+      if (row) seeds.push({ id: Number(row.id), key: String(row.node_key || '') });
     }
   }
-  const uniqueSeeds = [...new Set(seeds.filter(Number.isFinite))];
+  const byId = new Map();
+  for (const seed of seeds) byId.set(seed.id, seed);
+  // 种子按 node_key 排序：重启分布的求和顺序与物理 id 无关（R04）
+  const uniqueSeeds = [...byId.values()]
+    .sort((a, b) => a.key.localeCompare(b.key, 'en'))
+    .map((seed) => seed.id);
   if (!uniqueSeeds.length) return new Map();
 
   const maxNodes = Math.max(2, Number(limit) || DEFAULT_PPR_LIMIT);
   const adjacency = new Map(); // nodeId -> Map<neighborId, weight>
   const visited = new Set(uniqueSeeds);
   let frontier = uniqueSeeds.slice();
+  // 边按「边的来源记忆」过滤归档态（O23）：归档记忆产出的边不再参与扩散
+  const archiveSql = archiveFilterSql(db, 'source_memory_id', statuses);
+  const archiveParams = archiveSql ? archiveFilterParams(statuses) : [];
+  const nodeKeyById = new Map();
 
   while (frontier.length && visited.size < maxNodes) {
     const placeholders = frontier.map(() => '?').join(',');
-    const rows = db.prepare(`SELECT source_node_id AS s, target_node_id AS t, weight
+    const rows = db.prepare(`SELECT source_node_id AS s, target_node_id AS t, weight,
+        (SELECT node_key FROM graph_nodes WHERE id = source_node_id) AS skey,
+        (SELECT node_key FROM graph_nodes WHERE id = target_node_id) AS tkey
         FROM graph_edges
-        WHERE status = 'active' AND (source_node_id IN (${placeholders}) OR target_node_id IN (${placeholders}))`)
-      .all(...frontier, ...frontier);
+        WHERE status = 'active'${archiveSql}
+          AND (source_node_id IN (${placeholders}) OR target_node_id IN (${placeholders}))`)
+      .all(...archiveParams, ...frontier, ...frontier);
     const next = [];
     for (const row of rows) {
       const s = Number(row.s);
       const t = Number(row.t);
+      nodeKeyById.set(s, String(row.skey || ''));
+      nodeKeyById.set(t, String(row.tkey || ''));
       const w = Math.max(0.0001, Number(row.weight) || 1);
       if (!adjacency.has(s)) adjacency.set(s, new Map());
       if (!adjacency.has(t)) adjacency.set(t, new Map());
@@ -699,7 +1017,15 @@ function personalizedPageRank(db, seedNodeIds, {
     frontier = [...new Set(next)];
   }
 
-  const nodes = [...visited];
+  // 迭代顺序按 node_key 固定：浮点累加顺序一致，分数才是可复现的
+  for (const id of visited) {
+    if (nodeKeyById.has(id)) continue;
+    const row = db.prepare('SELECT node_key FROM graph_nodes WHERE id = ?').get(id);
+    nodeKeyById.set(id, row ? String(row.node_key || '') : '');
+  }
+  const nodes = [...visited].sort(
+    (a, b) => String(nodeKeyById.get(a)).localeCompare(String(nodeKeyById.get(b)), 'en'),
+  );
   const n = nodes.length;
   const index = new Map(nodes.map((id, i) => [id, i]));
   const restart = new Float64Array(n);
@@ -742,7 +1068,8 @@ function personalizedPageRank(db, seedNodeIds, {
   for (let i = 0; i < n; i++) {
     if (p[i] > 1e-12) scored.push([nodes[i], p[i]]);
   }
-  scored.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  scored.sort((a, b) => b[1] - a[1]
+    || String(nodeKeyById.get(a[0])).localeCompare(String(nodeKeyById.get(b[0])), 'en'));
   return new Map(scored);
 }
 
@@ -751,13 +1078,14 @@ function personalizedPageRank(db, seedNodeIds, {
  *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {number[]} nodeIds - 种子节点 id
- * @param {{hops?:number, limit?:number, sessionId?:string|null}} [opts]
+ * @param {{hops?:number, limit?:number, sessionId?:string|null, statuses?:string[]|null}} [opts]
  * @returns {Array<{memoryId:number, score:number, hop:number}>} 按分数降序
  */
 function neighbourMemoryIds(db, nodeIds, {
   hops = 1,
   limit = 48,
   sessionId = null,
+  statuses = null,
 }: any = {}) {
   let frontier = [...new Set((Array.isArray(nodeIds) ? nodeIds : []).map(Number).filter(Number.isFinite))];
   if (!frontier.length) return [];
@@ -766,7 +1094,7 @@ function neighbourMemoryIds(db, nodeIds, {
   const aggregated = new Map(); // memoryId -> {memoryId, score, hop}
 
   for (let hop = 1; hop <= maxHops && frontier.length; hop++) {
-    const hits = entriesForNodeIds(db, frontier, { limit, sessionId });
+    const hits = entriesForNodeIds(db, frontier, { limit: limit * EXPANSION_OVERFETCH, sessionId, statuses });
     const hopDecay = 1 / hop;
     for (const hit of hits) {
       const score = clamp01(hit.score * hopDecay);
@@ -780,14 +1108,15 @@ function neighbourMemoryIds(db, nodeIds, {
       if (hop < current.hop && score > 0) current.hop = hop;
     }
     if (hop === maxHops) break;
-    const next = neighbourNodeIds(db, frontier, { limit }).filter((id) => !seenNodes.has(id));
+    const next = neighbourNodeIds(db, frontier, { limit, statuses }).filter((id) => !seenNodes.has(id));
     for (const id of next) seenNodes.add(id);
     frontier = next;
   }
 
-  return [...aggregated.values()].sort(
-    (a, b) => b.score - a.score || a.hop - b.hop || a.memoryId - b.memoryId,
-  );
+  // 排序键全是业务键（分数 → 跳数 → memory_id），同分时结果与写入顺序无关（R04）
+  return [...aggregated.values()]
+    .sort((a, b) => b.score - a.score || a.hop - b.hop || a.memoryId - b.memoryId)
+    .slice(0, Math.max(1, Number(limit) || 48));
 }
 
 /**
@@ -811,7 +1140,7 @@ function graphSnapshot(db, { limit = 500, status = 'active', sessionId = null }:
       LEFT JOIN graph_entry_nodes gen ON gen.node_id = gn.id
       LEFT JOIN graph_entries ge ON ge.id = gen.entry_id
       GROUP BY gn.id
-      ORDER BY entry_count DESC, gn.id ASC
+      ORDER BY entry_count DESC, gn.node_key ASC
       LIMIT ?`).all(maxItems);
 
   const edgeFilters = [];
@@ -821,7 +1150,7 @@ function graphSnapshot(db, { limit = 500, status = 'active', sessionId = null }:
         source_memory_id, weight, confidence, status, metadata
       FROM graph_edges
       ${edgeFilters.length ? `WHERE ${edgeFilters.join(' AND ')}` : ''}
-      ORDER BY weight DESC, id ASC
+      ORDER BY weight DESC, edge_key ASC
       LIMIT ?`).all(...edgeParams, maxItems);
 
   const entryFilters = [];
@@ -831,7 +1160,7 @@ function graphSnapshot(db, { limit = 500, status = 'active', sessionId = null }:
         relation_type, content, metadata, edge_id
       FROM graph_entries
       ${entryFilters.length ? `WHERE ${entryFilters.join(' AND ')}` : ''}
-      ORDER BY id DESC
+      ORDER BY source_memory_id DESC, entry_key ASC
       LIMIT ?`).all(...entryParams, maxItems);
 
   const degree = new Map();
@@ -876,7 +1205,7 @@ function graphSnapshot(db, { limit = 500, status = 'active', sessionId = null }:
       degree: deg,
       weight: Math.round(weight * 10000) / 10000,
     };
-  }).sort((a, b) => b.weight - a.weight || a.id - b.id);
+  }).sort((a, b) => b.weight - a.weight || String(a.key).localeCompare(String(b.key), 'en'));
 
   const nodeIdsOfEntry = new Map();
   const entryNodeRows = db.prepare(`SELECT gen.entry_id, gen.node_id FROM graph_entry_nodes gen
@@ -925,6 +1254,16 @@ function linkNodes(db, {
   const mid = Number(memoryId);
   if (!Number.isFinite(mid)) throw new TypeError('linkNodes: memoryId 必须是数字');
   if (!sourceKey || !targetKey || sourceKey === targetKey) return null;
+  return dbm.transaction(db, () => linkNodesInTx(db, {
+    memoryId: mid, sourceKey, targetKey, relationType, confidence, weight, metadata,
+  }));
+}
+
+/** linkNodes 的事务内实现：补节点 + 连边必须一起生效。 */
+function linkNodesInTx(db, {
+  memoryId, sourceKey, targetKey, relationType, confidence, weight, metadata,
+}: any) {
+  const mid = Number(memoryId);
   const now = nowIso();
   const ensureNode = (key) => {
     const existing = db.prepare('SELECT id FROM graph_nodes WHERE node_key = ?').get(key);
@@ -961,9 +1300,12 @@ module.exports = {
   normalizeNodeType,
   nodesOfMemory,
   nowIso,
+  archiveFilterSql,
+  toEntryFtsQuery,
   // 写入
   upsertNodes: (db, nodes) => (Array.isArray(nodes) ? nodes.map((n) => upsertNode(db, n)) : []),
   upsertEntities,
+  replaceMemoryGraph,
   linkNodes,
   deleteMemoryGraph,
   // 查询

@@ -8,6 +8,11 @@ const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
 const { runMaintenance } = require('../tools/db-maintenance.cjs');
 
+// B02 起备份逻辑在 dist/src/backup.js 里（与运行时 /api/diag 共用）；
+// 未构建时整组 skip，主代理 `npm run build` 之后再跑。
+const DIST_BACKUP = path.join(__dirname, '..', 'dist', 'src', 'backup.js');
+const skipReason = 'dist/src/backup.js 尚未构建，请先 npm run build';
+
 function createFixture(file) {
   const db = new DatabaseSync(file);
   try {
@@ -21,7 +26,7 @@ function createFixture(file) {
   }
 }
 
-test('db-maintenance 生成可校验备份且只清理受管旧备份', (t) => {
+test('db-maintenance 生成可校验备份且只清理受管旧备份', { skip: !fs.existsSync(DIST_BACKUP) && skipReason }, async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'livingmemory-maintenance-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const source = path.join(root, 'source.sqlite3');
@@ -30,7 +35,8 @@ test('db-maintenance 生成可校验备份且只清理受管旧备份', (t) => {
 
   const results = [];
   for (let i = 0; i < 3; i += 1) {
-    results.push(runMaintenance({ dbPath: source, backupRoot, keep: 2, logger: () => {} }));
+    // runMaintenance 自 B02 起是 async（第二备份通道是异步的），必须 await。
+    results.push(await runMaintenance({ dbPath: source, backupRoot, keep: 2, logger: () => {} }));
   }
   for (const result of results.slice(1)) {
     assert.equal(result.quickCheck, 'ok');

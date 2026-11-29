@@ -24,6 +24,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const dbm = require('./db');
+const diagModule = require('./diag');
 const { tokenizeForIndex, tokenizeQuery, toFtsQuery } = require('./jieba');
 const atom = require('./atom');
 
@@ -2027,6 +2028,14 @@ function buildHandlers() {
       return statsPayload(ctx.conn, ctx.deps);
     },
 
+    /** 只读诊断：复用当前连接，绝不写入或清理数据库。 */
+    diag(ctx) {
+      return diagModule.buildDiag({ db: ctx.conn, dbPath: ctx.cfg.dbPath, cfg: ctx.cfg }, {
+        backupRoot: ctx.query.get('backup_root') || undefined,
+        keep: clampInt(ctx.query.get('keep'), 1, 100, 5),
+      });
+    },
+
     // ── 记忆列表 ──
     listMemories(ctx) {
       const q = ctx.query;
@@ -2673,6 +2682,7 @@ function removeMemories(conn, rawIds) {
 const ROUTE_TABLE = [
   // stats
   { method: 'GET', segs: ['stats'], key: 'stats' },
+  { method: 'GET', segs: ['diag'], key: 'diag' },
   // memories
   { method: 'GET', segs: ['memories'], key: 'listMemories' },
   { method: 'GET', segs: ['memories', 'detail'], key: 'memoryDetail' },

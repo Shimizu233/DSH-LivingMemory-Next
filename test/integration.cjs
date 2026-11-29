@@ -112,6 +112,23 @@ async function acheck(name, fn) {
     assert.strictEqual(rows[0].role, 'user');
   });
 
+  await acheck('工具轮次保留 tool_calls 元数据', async () => {
+    sessionEvent(session, {
+      type: 'assistant/message',
+      data: { message: { role: 'assistant', content: [
+        { type: 'text', text: '我来检索记忆。' },
+        { type: 'tool-call', id: 'call-1', name: 'memory', arguments: '{"action":"search"}' },
+      ] } },
+    });
+    const dbmod = require('../dist/src/db');
+    const { db, close } = dbmod.openDb(dbPath);
+    const row = db.prepare("SELECT metadata FROM messages WHERE role='assistant' ORDER BY id DESC LIMIT 1").get();
+    close();
+    const metadata = JSON.parse(row.metadata || '{}');
+    assert.deepStrictEqual(metadata.tool_calls, ['memory']);
+    assert.strictEqual(metadata.tool_round, true);
+  });
+
   // ── 工具写入 ─────────────────────────────────────────────
   const writeTool = agentReg.tools.find((t) => t.name === 'memory_write');
   await acheck('memory_write 工具可写入并落库', async () => {
@@ -135,6 +152,24 @@ async function acheck(name, fn) {
     assert.ok(text.includes('<RAG-Faiss-Memory>'), text.slice(0, 120));
     assert.ok(text.includes('LivingMemory'), '应召回刚写入的内容');
     assert.strictEqual(injected.source.kind, 'livingmemory');
+  });
+
+  await acheck('自动注入不强化，显式 memory.search 才更新访问计数', async () => {
+    const dbmod = require('../dist/src/db');
+    let handle = dbmod.openDb(dbPath);
+    const before = handle.db.prepare("SELECT id, access_count FROM memories WHERE content LIKE '%LivingMemory%'").all();
+    handle.close();
+    assert.ok(before.length > 0);
+    assert.ok(before.every(row => Number(row.access_count) === 0));
+
+    const searchTool = agentReg.tools.find((tool) => tool.name === 'memory');
+    const result = await searchTool.execute({ action: 'search', query: '记忆看板' }, {});
+    assert.ok(result.ok, JSON.stringify(result));
+
+    handle = dbmod.openDb(dbPath);
+    const after = handle.db.prepare("SELECT id, access_count FROM memories WHERE content LIKE '%LivingMemory%'").all();
+    handle.close();
+    assert.ok(after.every(row => Number(row.access_count) === 1));
   });
 
   await acheck('pre-step 在无用户输入时不注入', async () => {

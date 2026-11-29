@@ -39,12 +39,20 @@ const ATOM_TTL_CONFIG = Object.freeze({
 });
 
 /** 校验模型给的类型；不认识就 UNKNOWN。 */
-function normalizeAtomType(v) {
+const warnedUnknownTypes = new Set();
+/** 仅测试使用：清空去重告警状态，不修改任何记忆数据。 */
+function resetUnknownTypeWarnings() { warnedUnknownTypes.clear(); }
+function normalizeAtomType(v, opts: any = {}) {
   const s = String(v || '').trim().toLowerCase();
   // 用 some 而不是 includes：AtomType 的值被推成字符串字面量联合，
   // includes 的参数会被收窄成同一联合，传任意 string 不合法。
   const isKnown = Object.keys(AtomType).some((k) => /** @type {Record<string,string>} */ (AtomType)[k] === s);
-  return isKnown ? s : AtomType.UNKNOWN;
+  if (isKnown) return s;
+  if (opts.warn && !warnedUnknownTypes.has(s)) {
+    warnedUnknownTypes.add(s);
+    opts.warn(`[livingmemory] 未知 atom_type=${JSON.stringify(s)}，已降级为 unknown`);
+  }
+  return AtomType.UNKNOWN;
 }
 
 function ttlConfigFor(atomType) {
@@ -110,6 +118,7 @@ module.exports = {
   AtomStatus,
   ATOM_TTL_CONFIG,
   normalizeAtomType,
+  resetUnknownTypeWarnings,
   ttlConfigFor,
   computeDecayScore,
   weightOf,

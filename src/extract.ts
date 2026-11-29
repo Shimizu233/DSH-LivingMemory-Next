@@ -39,19 +39,53 @@ const atom = require('./atom');
 const graph = require('./graph');
 const llmModule = require('./llm');
 const prompts = require('./prompts');
+const { assertEmbeddingDimension } = require('./vector');
 const { tokenizeForIndex, tokenizeQuery, toFtsQuery } = require('./jieba');
 
 // ── 规则分类器（upstream core/processors/atom_classifier.py）──────────
 
-const TIME_INDICATORS = /明天|后天|大后天|昨天|前天|今天|(?:上周|本周|下下周|下周)?周[一二三四五六日天]|上周|本周|下下周|下周|下个?月|上个?月|明年|后年|去年|前年|\d{1,2}月\d{1,2}[日号]|\d{4}年\d{1,2}月|上午|下午|晚上|凌晨|早上|中午|傍晚|\d{1,2}[点时：:]\d{1,2}/u;
+const TIME_INDICATORS = /明天|后天|大后天|昨天|前天|今天|(?:上周|本周|下下周|下周)?周[一二三四五六日天]|上周|本周|下下周|下周|下个?月|上个?月|明年|后年|去年|前年|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{4}年\d{1,2}月(?:\d{1,2}[日号]?)?|\d{1,2}月\d{1,2}[日号]|上午|下午|晚上|凌晨|早上|中午|傍晚|\d{1,2}[点时：:]\d{1,2}/u;
 const ACTION_VERBS = /开会|讨论|参加|组织|安排|举办|进行|执行|完成|提交|发送|发布|去|来|到|做|要|准备|计划|打算/u;
 const STATIVE_PATTERNS = /是|有|属于|等于|代表|意味|包含|包括|位于/u;
 const RELATION_PATTERNS = /同事|朋友|同学|家人|亲戚|队友|搭档|伙伴|老板|上司|下属|合作|合伙|夫妻|情侣|邻居|室友|老乡/u;
-const PREFERENCE_PATTERNS = /喜欢|讨厌|爱|不爱|偏好|最爱|不喜欢|热衷于|沉迷|爱吃|爱喝|喜欢喝|喜欢去|讨厌吃|讨厌去/u;
+// 不使用单字「爱」「不爱」作关键词：姓名（如「爱丽丝」）会命中，导致误判为偏好。
+// 只保留不会出现在常见姓名开头的明确表达（同 upstream 2.15.1）。
+const PREFERENCE_PATTERNS = /喜欢|讨厌|偏好|偏爱|最爱|不喜欢|热衷于|沉迷|热爱|爱好|爱吃|爱喝|爱看|爱听|爱玩|爱去|爱读|不爱吃|不爱喝|不爱去|喜欢喝|喜欢去|讨厌吃|讨厌去/u;
+
+// 过去/完成状态标记：与未来计划互斥，避免「昨天已经完成调试」被判为 PLANNED。
+const PAST_STATE_PATTERNS = /昨天|前天|上周|去年|前年|上个?月|已经|曾经|刚刚|刚才|完成了|做过了|去过了|吃过了|看过了|结束了/u;
 
 const WEEKDAY_INDEX = Object.freeze({ 一: 0, 二: 1, 三: 2, 四: 3, 五: 4, 六: 5, 日: 6, 天: 6 });
 
-const GENERIC_SUMMARY_TERMS = Object.freeze(['某用户', '有人', '某人', '用户说', '对方说', '群成员', '某群成员']);
+// ── 泛称识别（O17；同 upstream memory_processor_parse._GENERIC_*）──────────
+// 分两档，语境不同：
+//   永远泛化：这些词本身就是「不知道是谁」的占位，出现在摘要里一定是模型偷懒。
+//   语境泛化：「群成员 / 某人 / 有人」只有在**后面紧跟言语动词**时才是指代不清；
+//     「有人敲门」「群里有人发了红包」这类叙述是正常内容，不该被判低质量。
+const ALWAYS_GENERIC_NOUNS = Object.freeze(['某群成员', '某用户']);
+const CONTEXTUAL_GENERIC_NOUNS = Object.freeze(['群成员', '某人', '某个人', '有人']);
+const GENERIC_LABELS = Object.freeze([
+  ...ALWAYS_GENERIC_NOUNS, ...CONTEXTUAL_GENERIC_NOUNS, '用户', '对方',
+]);
+const GENERIC_SPEECH_VERBS = '(?:说|问|询问|表示|提到|提及|回复|指出|吐槽|告诉|讨论|聊|分享|认为|称|建议|提出|发了|发送)';
+/**
+ * 「含有实际文字」判定（对应上游 `re.search(r"\w")` 的**语义**）。
+ *
+ * Python 的 `\w` 匹配 Unicode 字母数字，JS 的 `\w` 只有 ASCII —— 直接照搬会把
+ * 中文 key_fact 全判成纯标点，进而让整条质量校验链失效。这里用 Unicode 属性类。
+ */
+const WORD_CHAR = /[\p{L}\p{N}_]/u;
+const GENERIC_REFERENCE = new RegExp(
+  [
+    ...ALWAYS_GENERIC_NOUNS,
+    `(?:${CONTEXTUAL_GENERIC_NOUNS.join('|')})(?=${GENERIC_SPEECH_VERBS})`,
+    '(?:用户|对方)(?=说)',
+  ].join('|'),
+  'u',
+);
+
+/** 兼容旧导出：只保留「永远泛化」这一类，供不需要语境判断的调用方使用。 */
+const GENERIC_SUMMARY_TERMS = ALWAYS_GENERIC_NOUNS;
 
 const DEFAULT_TRIGGER_TURNS = 6;
 const DEFAULT_MAX_BUFFER_CHARS = 12000;
@@ -118,6 +152,16 @@ function parseEventTime(text, nowSec = Date.now() / 1000) {
   for (const [word, offset] of Object.entries(weekOffsets)) {
     if (t.includes(word)) return now + offset;
   }
+  // 显式完整日期：2025-01-14 / 2025/01/14 / 2025年1月14日（同 upstream 2.15.1）
+  const fullDate = t.match(/(?<!\d)(\d{4})(?:[-/年])(\d{1,2})(?:[-/月])(\d{1,2})(?:[日号])?(?!\d)/u);
+  if (fullDate) {
+    const year = Number(fullDate[1]);
+    const month = Number(fullDate[2]);
+    const date = Number(fullDate[3]);
+    const parsed = new Date(year, month - 1, date, 0, 0, 0, 0);
+    if (Number.isNaN(parsed.getTime())) return null;
+    return parsed.getTime() / 1000;
+  }
   // 「5月30日」形式：今年已过则顺延到明年（同上游）
   const monthDay = t.match(/(\d{1,2})月(\d{1,2})[日号]/u);
   if (monthDay) {
@@ -125,7 +169,11 @@ function parseEventTime(text, nowSec = Date.now() / 1000) {
     const date = Number(monthDay[2]);
     const nowDate = new Date(now * 1000);
     let target = new Date(nowDate.getFullYear(), month, date, 0, 0, 0, 0);
-    if (target.getTime() / 1000 < now) target = new Date(nowDate.getFullYear() + 1, month, date, 0, 0, 0, 0);
+    if (Number.isNaN(target.getTime())) return null;
+    // 按「日期」比较而不是按时刻：当天 00:00 早于 now 时不该顺延到明年
+    if (target.getTime() / 1000 < new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime() / 1000) {
+      target = new Date(nowDate.getFullYear() + 1, month, date, 0, 0, 0, 0);
+    }
     return target.getTime() / 1000;
   }
   return null;
@@ -133,23 +181,41 @@ function parseEventTime(text, nowSec = Date.now() / 1000) {
 
 /**
  * 单条事实的规则分类（同 atom_classifier._classify_single）。
+ *
+ * 与上游 2.15.1 对齐的关键点：**过去/完成态的语句不能判成 planned**。
+ * 「昨天已经完成调试」同时命中时间词与动作词，但事件已经发生，
+ * 判成 planned 会让 TTL 顺延到未来、并在排序里被当成待办，所以先判过去态。
+ *
  * @returns {{type:string, confidence:number, eventTime:number|null}}
  */
 function classifyAtom(text, nowSec = Date.now() / 1000) {
   const t = String(text || '');
+  const now = Number(nowSec);
   const hasTime = TIME_INDICATORS.test(t);
   const hasAction = ACTION_VERBS.test(t);
   const hasStative = STATIVE_PATTERNS.test(t);
   const hasRelation = RELATION_PATTERNS.test(t);
   const hasPreference = PREFERENCE_PATTERNS.test(t);
-  const eventTime = hasTime ? parseEventTime(t, nowSec) : null;
+  const hasPastState = PAST_STATE_PATTERNS.test(t);
+  const eventTime = hasTime ? parseEventTime(t, now) : null;
+  const isPastEvent = hasPastState || (
+    eventTime !== null && startOfLocalDay(eventTime) < startOfLocalDay(now)
+  );
 
-  if (hasTime && hasAction) return { type: atom.AtomType.PLANNED, confidence: 0.85, eventTime };
+  // PLANNED 只认**未来**事件：过去完成态走下面 episodic 分支。
+  if (hasTime && hasAction && !isPastEvent) return { type: atom.AtomType.PLANNED, confidence: 0.85, eventTime };
   if (hasPreference) return { type: atom.AtomType.PREFERENCE, confidence: 0.82, eventTime: null };
   if (hasRelation) return { type: atom.AtomType.RELATIONAL, confidence: 0.8, eventTime: null };
   if (hasStative) return { type: atom.AtomType.FACTUAL, confidence: 0.78, eventTime: null };
   if (hasAction) return { type: atom.AtomType.EPISODIC, confidence: 0.75, eventTime: null };
   return { type: atom.AtomType.UNKNOWN, confidence: 0.6, eventTime: null };
+}
+
+/** 本地日历日的零点（秒级时间戳），用于「按日期而不是按时刻」比较过去/未来。 */
+function startOfLocalDay(tsSec) {
+  const d = new Date(Number(tsSec) * 1000);
+  if (Number.isNaN(d.getTime())) return Number.NaN;
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 1000;
 }
 
 /**
@@ -241,18 +307,57 @@ function validateImportance(value) {
 }
 
 /**
- * 总结质量校验（同 memory_processor_parse._validate_summary_quality）。
- * @returns {'normal'|'low'}
+ * 总结质量拒收原因（同 memory_processor_parse.summary_quality_rejection）。
+ *
+ * 与旧实现的差别（R09）：
+ *   1. 返回**具体原因**而不是布尔 —— 看板/日志能看出到底是「太短」还是「用了泛称」，
+ *      否则「质量 low」这种结论没法定位。
+ *   2. 纯标点条目（截断残片如「,」「；」）判为无效 key_fact（上游 #446）。
+ *   3. 泛称判断区分语境：只有当泛称后面紧跟言语动词、或本身就是占位词时才算违规；
+ *      并且**先按真实参与者昵称豁免** —— 群成员昵称里可能正好含「用户」「有人」，
+ *      不能把「用户研究员小王说」判成泛化。
+ *
+ * @param {Record<string, any>} structuredData
+ * @param {Iterable<string>} [participantNames] - 本段对话里出现过的真实昵称
+ * @returns {string|null} 拒绝原因；通过时返回 null
  */
-function validateSummaryQuality(data) {
-  const summary = String(data?.summary || '').trim();
-  const keyFacts = ensureList(data?.key_facts);
-  const importance = data?.importance;
-  if (!summary || summary.length < 10) return 'low';
-  if (!keyFacts.length) return 'low';
-  if (!Number.isFinite(Number(importance)) || Number(importance) < 0 || Number(importance) > 1) return 'low';
-  if (GENERIC_SUMMARY_TERMS.some((term) => summary.includes(term))) return 'low';
-  return 'normal';
+function summaryQualityRejection(structuredData, participantNames = []) {
+  const summary = String(structuredData?.summary || '').trim();
+  const keyFacts = ensureList(structuredData?.key_facts);
+  if (!summary || summary.length < 10) return 'summary_too_short';
+  if (!keyFacts.length) return 'missing_key_facts';
+  // 截断残片：字段被截断时容易产出「,」「；」这类纯标点条目。
+  // 注意 **不能** 照搬上游的 `\w`：Python 的 `\w` 默认匹配 Unicode 字母（中文算 word char），
+  // 而 JS 的 `\w` 只匹配 [A-Za-z0-9_]，照搬会把所有中文 key_fact 判成无效。
+  if (keyFacts.some((fact) => !WORD_CHAR.test(String(fact)))) return 'invalid_key_fact';
+  const rawImportance = Number(structuredData?.importance ?? 0.5);
+  if (!Number.isFinite(rawImportance) || rawImportance < 0 || rawImportance > 1) return 'invalid_importance';
+
+  if (GENERIC_REFERENCE.test(summary)) {
+    // 先把真实昵称挖掉，再判断剩下的部分是否还在用泛称。
+    // 长昵称优先替换，避免「用户小王」被「用户」先切掉一半。
+    let probe = summary;
+    const names = [...new Set(
+      [...(participantNames || [])].map((n) => String(n || '').trim()).filter(Boolean),
+    )].sort((a, b) => b.length - a.length);
+    for (const name of names) {
+      // 昵称本身只是裸占位词（「用户」「有人」）时不豁免，否则等于取消这条规则
+      if (GENERIC_LABELS.includes(name)) continue;
+      if (!GENERIC_LABELS.some((term) => name.includes(term))) continue;
+      probe = probe.split(name).join(' ');
+    }
+    const match = probe.match(GENERIC_REFERENCE);
+    if (match) return `generic_term=${match[0]}`;
+  }
+  return null;
+}
+
+/**
+ * 总结质量校验（同 memory_processor_parse.validate_summary_quality）。
+ * @returns {'normal'|'low'} 契约保持不变；需要原因时用 summaryQualityRejection
+ */
+function validateSummaryQuality(data, participantNames = []) {
+  return summaryQualityRejection(data, participantNames) ? 'low' : 'normal';
 }
 
 /**
@@ -260,10 +365,10 @@ function validateSummaryQuality(data) {
  * 缺字段补默认值，类型收口，并附 quality 标记。
  *
  * @param {unknown} raw
- * @param {{isGroupChat?:boolean}} [o]
+ * @param {{isGroupChat?:boolean, participantNames?:Iterable<string>}} [o]
  * @returns {Record<string, any>}
  */
-function normalizeParsedSummary(raw, { isGroupChat = false }: any = {}) {
+function normalizeParsedSummary(raw, { isGroupChat = false, participantNames = [] }: any = {}) {
   let data;
   if (Array.isArray(raw)) data = { atoms: raw };
   else if (raw && typeof raw === 'object') data = { ...raw };
@@ -278,9 +383,17 @@ function normalizeParsedSummary(raw, { isGroupChat = false }: any = {}) {
   data.sentiment = validateSentiment(data.sentiment);
   data.importance = validateImportance(data.importance);
   data.atoms = Array.isArray(data.atoms) ? data.atoms.filter((item) => item && typeof item === 'object') : [];
+  data.superseded_memory_ids = [...new Set(ensureList(data.superseded_memory_ids)
+    .map(Number).filter(id => Number.isInteger(id) && id > 0))];
   // DSH 侧没有 AstrBot 的 sender-identity 图层，私聊也保留 participants（用于图谱人物节点）
   data.interaction_type = isGroupChat ? 'group_chat' : 'private_chat';
-  data.quality = validateSummaryQuality(data);
+  // 既有参与者（真实昵称）也要参与豁免判断：模型给的 participants 未必全
+  const namesForQuality = [
+    ...(participantNames || []),
+    ...data.participants,
+  ];
+  data.quality_reason = summaryQualityRejection(data, namesForQuality);
+  data.quality = data.quality_reason ? 'low' : 'normal';
   return data;
 }
 
@@ -399,9 +512,12 @@ function formatSenderInfo(message) {
       if (meta && typeof meta === 'object' && meta.is_bot_message) isBot = true;
     } catch { /* 忽略坏 metadata */ }
   }
-  return isBot
-    ? `[Bot: ${displayName} | ID: ${senderId} | ${timeStr}]`
+  // O16：工具轮次的助手文字是过程话（「我先查一下」），标出来让模型别当成正式回复
+  const toolRound = isBot ? toolRoundInfo(message) : { known: false, isToolRound: false, tools: [] };
+  const prefix = isBot
+    ? (toolRound.isToolRound ? `[Bot·工具轮 | ID: ${senderId} | ${timeStr}]` : `[Bot: ${displayName} | ID: ${senderId} | ${timeStr}]`)
     : `[${displayName} | ID: ${senderId} | ${timeStr}]`;
+  return prefix;
 }
 
 /**
@@ -435,6 +551,254 @@ function detectGroupChat(messages) {
     if (senders.size > 1) return true;
   }
   return false;
+}
+
+/**
+ * 收集本段对话里出现过的**真实昵称**（用于 R09 质量校验的豁免判断）。
+ *
+ * 为什么要豁免：群成员昵称可能正好包含「用户」「有人」这类泛称词
+ * （「用户研究员小王」「有人叫李雷」），不先按真实昵称豁免，
+ * 就会把正常的具名摘要判成「用了泛称」。
+ *
+ * @param {Array<Record<string, any>>} messages
+ * @returns {string[]}
+ */
+function participantNamesOf(messages) {
+  const names = new Set();
+  for (const message of Array.isArray(messages) ? messages : []) {
+    const name = String(message?.sender_name || '').trim();
+    if (name) names.add(name);
+  }
+  return [...names];
+}
+
+// ── 合成消息过滤（O13；按 DSH 真实 source.kind）────────────────────────
+
+/**
+ * 哪些 `source.kind` 属于**真实人类输入**，可以进记忆。
+ *
+ * 依据 DSH 的类型定义（`@deepseek-ai/dsh-llm` 的 `MessageSourceMap`）：
+ * `kind` 是「谁产出的」（producer），不是「内容形态」（那是 `form`），
+ * 而且它是**开放联合** —— 每个插件在自己的模块里声明 kind，没有统一的
+ * catch-all `plugin` 值。所以这里只能按**已知的真人通道**建白名单，
+ * 未知 kind 一律当合成内容跳过（宁可漏记，不可把注入提示词记成用户说的话）。
+ *
+ * - `user`：Web / CLI / ACP 等入口直接键入的人类消息（dsh-acp、dsh-commands、
+ *   dsh-headless、dsh-session-format-v2-to-v3、dsh-timeline 都用它）。
+ * - `user-question-reply`：用户点选 ask_user_question 选项产生的回答，
+ *   是真人选择，不是合成。
+ *
+ * 明确**不是**真人输入的（会被跳过）：`agent-instructions`（AGENTS.md 注入）、
+ * `goal` / `tool-goal`（目标续轮）、`timeline-priority`、`plugin-reference`、
+ * `session-reference`、`action-cards`、`ptc-mode`、`schedule`（定时任务触发）、
+ * `working-directory`、`user-approval`、以及本插件自己的 `livingmemory`。
+ */
+const HUMAN_SOURCE_KINDS = Object.freeze(['user', 'user-question-reply']);
+
+/**
+ * 从消息行里取出去重后的 source.kind（存在 metadata.source，由 index.ts 采集时写入）。
+ * @returns {string|null} 没有记录时返回 null
+ */
+function sourceKindOf(message) {
+  const raw = message?.metadata;
+  if (raw === undefined || raw === null || raw === '') return null;
+  try {
+    const meta = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    const kind = meta && typeof meta === 'object' ? meta.source : null;
+    const text = String(kind ?? '').trim();
+    return text || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 这条消息是否应当参与记忆抽取（O13）。
+ *
+ * 判定：
+ *   - assistant 消息：本来是模型自己说的话，一律保留（记忆要记「我回复了什么」）；
+ *   - user 消息：只有 source.kind 命中真人白名单才保留；
+ *   - **没有 kind 记录的旧数据**：按历史行为保留 ——
+ *     早期版本还没写 metadata.source，若按「未知即跳过」处理，
+ *     升级后会把所有存量未抽取消息一次性丢弃，那比混入少量注入内容严重得多。
+ *
+ * @param {Record<string, any>} message - messages 表行
+ * @returns {{keep:boolean, kind:string|null, reason:string|null}}
+ */
+function classifyMessageSource(message) {
+  const role = String(message?.role || '').trim();
+  const kind = sourceKindOf(message);
+  if (role && role !== 'user') return { keep: true, kind, reason: null };
+  if (!kind) return { keep: true, kind: null, reason: 'unknown-source-kept' };
+  if (HUMAN_SOURCE_KINDS.includes(kind)) return { keep: true, kind, reason: null };
+  return { keep: false, kind, reason: `synthetic-source=${kind}` };
+}
+
+/**
+ * 过滤掉合成消息（O13）。
+ *
+ * **只作用于抽取**：messages 表里照旧保留全部原始行（含注入内容），
+ * 这样看板/诊断还能看到“当时到底注入了什么”，只是不进记忆。
+ *
+ * @param {Array<Record<string, any>>} messages
+ * @returns {{kept:Array<Record<string, any>>, dropped:Array<{id:any, kind:string|null, reason:string}>}}
+ */
+function filterSyntheticMessages(messages) {
+  const kept = [];
+  const dropped = [];
+  for (const message of Array.isArray(messages) ? messages : []) {
+    const verdict = classifyMessageSource(message);
+    if (verdict.keep) kept.push(message);
+    else dropped.push({ id: message?.id, kind: verdict.kind, reason: verdict.reason });
+  }
+  return { kept, dropped };
+}
+
+/**
+ * 是否是「工具调用轮次的助手文字」（O16）。
+ *
+ * 上游语义（tests/test_event_handler_tool_round.py）：带工具调用的轮次
+ * **整轮入库，但不触发后台总结** —— 那一步的助手文字是过程话（「我先查一下」），
+ * 不是对用户的正式回复。
+ *
+ * **DSH 侧的现状与证据缺口（必须如实说明）**：
+ *   DSH 确实有可用的原始信号 —— agent-loop 在同一 turn 的每个 step 都写
+ *   `assistant/message`，工具轮次的 `message.content` 里含 `{type:'tool-call'}` block，
+ *   且 `tool/call`、`tool/result` 事件都是真实存在的（见 dsh-session 的
+ *   known-event-types）。**但是** index.ts 采集时只把 `textOf(msg)`（纯文本）和
+ *   `{ source: 'model' }` 写进 messages 表，`tool-call` block 在这一步被丢掉了，
+ *   而 index.ts 不在本文件的修改范围内。
+ *
+ * 所以这里**不做猜测**：只有采集侧显式写下 `metadata.tool_calls`（或
+ * `metadata.tool_round`）时才认，否则返回 `{known:false}`，
+ * 调用方按普通轮次处理（与旧行为一致，不会误伤）。
+ * 等 index.ts 补写该字段后，这里的判定会自动生效。
+ *
+ * @param {Record<string, any>} message - messages 表行
+ * @returns {{known:boolean, isToolRound:boolean, tools:string[]}}
+ */
+function toolRoundInfo(message) {
+  const raw = message?.metadata;
+  if (!raw) return { known: false, isToolRound: false, tools: [] };
+  let meta;
+  try {
+    meta = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch {
+    return { known: false, isToolRound: false, tools: [] };
+  }
+  if (!meta || typeof meta !== 'object') return { known: false, isToolRound: false, tools: [] };
+  // 采集侧显式布尔标记优先
+  if (meta.tool_round === true || meta.tool_round === 'true') {
+    return { known: true, isToolRound: true, tools: ensureList(meta.tool_calls) };
+  }
+  if (meta.tool_round === false || meta.tool_round === 'false') {
+    return { known: true, isToolRound: false, tools: [] };
+  }
+  // tool_calls 数组：非空即有工具调用
+  if (Array.isArray(meta.tool_calls)) {
+    const tools = ensureList(meta.tool_calls);
+    return { known: true, isToolRound: tools.length > 0, tools };
+  }
+  return { known: false, isToolRound: false, tools: [] };
+}
+
+// ── 抽取窗口（R10 失败重试不扩大 / O05 大 backlog 分段）─────────────────
+
+/** 单次运行最多消费几段（O05：避免一次跑几百段把整轮卡死）。 */
+const DEFAULT_MAX_SEGMENTS_PER_RUN = 10;
+/** 同一段连续失败几次后放弃并推进游标（同 upstream 的 retry_count >= 3）。 */
+const DEFAULT_MAX_SEGMENT_RETRIES = 3;
+/** 切分窗口的默认空闲间隔（分钟），同 upstream window_split_gap_minutes。 */
+const DEFAULT_SPLIT_GAP_MINUTES = 180;
+
+/**
+ * 给一批消息找最早的「自然切分边界」（O05；同 upstream `_find_window_split_boundary`）。
+ *
+ * 切分依据：
+ *   1. 本地日历日变化 —— 跨天是天然的语义断开点；
+ *   2. 相邻消息间隔超过 gapMinutes —— 长时间空闲同理。
+ *
+ * 为什么必须切：一整段几百条的大 backlog 塞进一次 LLM 调用，不是超上下文就是被截断。
+ * 从最早的边界切、先消化最老的那一段，后面的等游标推进后再取，
+ * 保证每次调用的窗口都是有界且语义完整的。
+ *
+ * @param {Array<Record<string, any>>} messages - 已按时间升序
+ * @param {{splitByDay?:boolean, gapMinutes?:number, minSegmentMessages?:number}} [o]
+ * @returns {{index:number, reason:'day'|'gap'}|null} 切点（[0,index) 为本段）；无需切分返回 null
+ */
+function findWindowSplitBoundary(messages, { splitByDay = true, gapMinutes = DEFAULT_SPLIT_GAP_MINUTES, minSegmentMessages = 2 }: any = {}) {
+  const list = Array.isArray(messages) ? messages : [];
+  // 边界前的片段至少要 minSegmentMessages 条，否则「不足阈值跳过」会让会话永远推不动
+  if (list.length <= minSegmentMessages) return null;
+  const gapSeconds = Number(gapMinutes) > 0 ? Number(gapMinutes) * 60 : 0;
+  for (let i = minSegmentMessages; i < list.length; i += 1) {
+    const previous = Number(list[i - 1]?.timestamp);
+    const current = Number(list[i]?.timestamp);
+    // 时间戳缺失或乱序时保守不切分（宁可整段给模型，也不要切出错乱的片段）
+    if (!Number.isFinite(previous) || !Number.isFinite(current) || current < previous) continue;
+    if (splitByDay && startOfLocalDay(previous) !== startOfLocalDay(current)) return { index: i, reason: 'day' };
+    if (gapSeconds && current - previous > gapSeconds) return { index: i, reason: 'gap' };
+  }
+  return null;
+}
+
+/**
+ * 按上限 + 自然边界切出**本段**（O05）。
+ *
+ * @param {Array<Record<string, any>>} messages - 已按时间升序的待抽取消息
+ * @param {{maxMessages?:number, splitByDay?:boolean, gapMinutes?:number}} [o]
+ * @returns {{segment:Array<Record<string, any>>, reason:string|null, pending:number}}
+ *   segment=本段；reason=切分原因（null 表示整批就是一段）；pending=切完后还剩多少条
+ */
+function planExtractionSegment(messages, { maxMessages = 200, splitByDay = true, gapMinutes = DEFAULT_SPLIT_GAP_MINUTES }: any = {}) {
+  const list = Array.isArray(messages) ? messages : [];
+  if (!list.length) return { segment: [], reason: null, pending: 0 };
+  const limit = Math.max(2, Number(maxMessages) || 200);
+  let slice = list;
+  let reason = null;
+  // 先按条数上限截断，再在上限内找自然边界（边界优先，避免把一天切成两半）
+  if (list.length > limit) {
+    slice = list.slice(0, limit);
+    reason = 'limit';
+  }
+  const boundary = findWindowSplitBoundary(slice, { splitByDay, gapMinutes });
+  if (boundary) {
+    slice = slice.slice(0, boundary.index);
+    reason = boundary.reason;
+  }
+  return { segment: slice, reason, pending: list.length - slice.length };
+}
+
+/** 游标锚点：一批消息的最后一条（id + timestamp）。 */
+function cursorAnchorOf(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  const last = list[list.length - 1];
+  if (!last) return null;
+  return { id: Number(last.id), ts: Number(last.timestamp) };
+}
+
+/** 读取会话的抽取状态（存在 sessions.metadata，不新增表）。 */
+function readExtractState(db, sessionId) {
+  try {
+    const row = db.prepare('SELECT metadata FROM sessions WHERE session_id = ?').get(sessionId);
+    const meta = row?.metadata ? JSON.parse(row.metadata) : {};
+    return meta && typeof meta === 'object' ? meta : {};
+  } catch {
+    return {};
+  }
+}
+
+/** 合并写回会话抽取状态；失败只记日志（状态丢失最多导致多抽一次，不至于崩）。 */
+function writeExtractState(db, sessionId, patch) {
+  try {
+    const row = db.prepare('SELECT metadata FROM sessions WHERE session_id = ?').get(sessionId);
+    const meta = row?.metadata ? JSON.parse(row.metadata) : {};
+    const next = { ...(meta && typeof meta === 'object' ? meta : {}), ...patch };
+    db.prepare('UPDATE sessions SET metadata = ? WHERE session_id = ?').run(JSON.stringify(next), sessionId);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // ── 向量模式 ──────────────────────────────────────────────
@@ -502,6 +866,35 @@ async function resolveLlmKey({ llm: llmClient = llmModule, cfg = {}, credentials
   const key = await resolver(ref, credentials);
   if (!key) throw new Error(`缺少 LLM API key（${ref || 'llmApiKeyRef'} 未解析到值）`);
   return key;
+}
+
+/**
+ * 兼容直连的端点候选列表（O19）。
+ *
+ * 顺序：`cfg.llmBaseUrl`（主地址）→ `cfg.llmBaseUrlFallbacks`（备用端点）。
+ * 备用端点接受数组或字符串（逗号 / 分号 / 换行分隔都行，方便直接从设置页粘贴）。
+ *
+ * **只影响兼容直连**：主 DSH 路由（llmService + provider/model）完全不知道这份列表存在，
+ * 端点与凭据仍由 DSH provider 管理。
+ *
+ * @param {Record<string, any>} cfg
+ * @returns {string[]} 去重后的地址列表
+ */
+function llmEndpointList(cfg: any = {}) {
+  const extra = cfg.llmBaseUrlFallbacks ?? cfg.llmFallbackBaseUrls ?? cfg.llmBaseUrls;
+  const extraList = Array.isArray(extra)
+    ? extra
+    : String(extra ?? '').split(/[,;\n]+/u);
+  const client = llmModule && typeof llmModule.endpointList === 'function' ? llmModule.endpointList : null;
+  const raw = [cfg.llmBaseUrl, ...extraList];
+  if (client) return client(raw);
+  // src/llm 是旧版时自己兜一层（行为与新实现一致）
+  const out = [];
+  for (const item of raw) {
+    const url = String(item ?? '').trim().replace(/\/+$/, '');
+    if (url && !out.includes(url)) out.push(url);
+  }
+  return out.length ? out : ['https://api.deepseek.com/v1'];
 }
 
 /**
@@ -591,8 +984,12 @@ async function callLlmJson({
         }
       }
       const apiKey = await resolveLlmKey({ llm: client, cfg, credentials });
+      // O19：兼容直连的端点列表（主地址 + 备用端点）。主 DSH 路由不走这里，
+      // 只有宿主 llm 服务不可用、或显式 fixed 直连时才用这份候选。
+      const baseUrls = llmEndpointList(cfg);
       const raw = await client.chatJson({
-        baseUrl: cfg.llmBaseUrl,
+        baseUrl: baseUrls[0],
+        baseUrls,
         model: cfg.llmModel,
         apiKey,
         messages: [
@@ -604,6 +1001,18 @@ async function callLlmJson({
         extraBody: cfg.llmExtraBody && typeof cfg.llmExtraBody === 'object' ? cfg.llmExtraBody : null,
         timeoutMs: budget,
         signal: controller.signal,
+        onEndpointFail: (info) => {
+          log.warn(`[extract] 兼容直连端点不可用 ${info.baseUrl}，尝试下一个：${String(info.error?.message || info.error)}`);
+          if (typeof onFallback === 'function') {
+            try {
+              onFallback({
+                reason: 'endpoint-failed',
+                route: info.baseUrl,
+                error: String(info.error?.message || info.error).slice(0, 300),
+              });
+            } catch { /* ignore */ }
+          }
+        },
       });
       return raw && typeof raw === 'object' && 'value' in raw ? raw.value : raw;
     } catch (e) {
@@ -698,11 +1107,14 @@ async function callViaLlmService({ llmService, route, system, user, maxTokens, t
  * @returns {(texts:string[], opts?:{signal?:AbortSignal})=>Promise<number[][]>}
  */
 function resolveBatchEmbedder({ llm: llmClient = llmModule, cfg = {}, credentials = null, embedder = null }: any = {}) {
+  // 维度守卫（src/vector.js）：换 embedding 模型时维度可能变，混进同一个库会让
+  // cosine 静默退化成 0、召回永远不命中。这里在**实际返回后**立刻校验，宁可抛错。
+  const expectedDim = num(cfg.embeddingDim, 0);
   if (typeof embedder === 'function') {
     return async (texts, { signal }: any = {}) => {
       const out = [];
       for (const t of texts) out.push(await embedder(t, { signal }));
-      return out;
+      return assertEmbeddingDimension(out, expectedDim);
     };
   }
   const client = llmClient && typeof llmClient.embed === 'function' ? llmClient : llmModule;
@@ -727,6 +1139,7 @@ function resolveBatchEmbedder({ llm: llmClient = llmModule, cfg = {}, credential
       if (!Array.isArray(vectors) || vectors.length !== batch.length) {
         throw new Error(`embedding 返回条数不符（要 ${batch.length}，得 ${Array.isArray(vectors) ? vectors.length : 'n/a'}）`);
       }
+      assertEmbeddingDimension(vectors, expectedDim);
       out.push(...vectors);
     }
     return out;
@@ -738,8 +1151,17 @@ function resolveBatchEmbedder({ llm: llmClient = llmModule, cfg = {}, credential
  * @returns {(text:string, opts?:Record<string, any>)=>Promise<number[]>}
  */
 function resolveEmbedder({ llm: llmClient = llmModule, cfg = {}, credentials = null, embedder = null }: any = {}) {
-  if (typeof embedder === 'function') return embedder;
+  if (typeof embedder === 'function') {
+    // 注入的 embedder 也要过维度守卫，否则测试/自定义来源可以绕过检查
+    const expectedDim = num(cfg.embeddingDim, 0);
+    return async (text, opts: any = {}) => {
+      const vector = await embedder(text, opts);
+      assertEmbeddingDimension([vector], expectedDim);
+      return vector;
+    };
+  }
   const client = llmClient && typeof llmClient.embed === 'function' ? llmClient : llmModule;
+  const expectedDim = num(cfg.embeddingDim, 0);
   return async (text, { signal }: any = {}) => {
     const resolver = typeof client.resolveKey === 'function' ? client.resolveKey : llmModule.resolveKey;
     const apiKey = await resolver(cfg.embeddingApiKeyRef, credentials);
@@ -753,6 +1175,7 @@ function resolveEmbedder({ llm: llmClient = llmModule, cfg = {}, credentials = n
       signal,
     });
     if (!vectors || !vectors.length) throw new Error('embedding 响应为空');
+    assertEmbeddingDimension([vectors[0]], expectedDim);
     return vectors[0];
   };
 }
@@ -847,74 +1270,281 @@ class MemoryExtractor {
     if (!sid) {
       return { skipped: true, reason: 'missing-session', created: 0, merged: 0, ids: [], embedded: 0 };
     }
-    const messages = dbm.pendingMessages(this.db, sid, num(this.cfg.extractMaxMessages, 200));
-    if (!messages.length) {
-      return { skipped: true, reason: 'no-pending', created: 0, merged: 0, ids: [], messages: 0, embedded: 0 };
+    // O13：先剔除合成消息，阈值与分段都基于真实人类输入
+    const initialScan = this._scanPending(sid);
+    if (initialScan.dropped.length) {
+      dbm.markExtracted(this.db, initialScan.dropped.map((d) => Number(d.id)).filter(Number.isFinite));
+    }
+    const pending = initialScan.kept;
+    if (!pending.length) {
+      return { skipped: true, reason: 'no-pending', created: 0, merged: 0, ids: [], messages: 0, embedded: 0, segments: 0 };
     }
     const triggerTurns = Math.max(1, num(this.cfg.extractTriggerTurns, DEFAULT_TRIGGER_TURNS));
-    if (!force && messages.length < triggerTurns) {
+    if (!force && pending.length < triggerTurns) {
       return {
         skipped: true,
         reason: 'below-trigger',
         created: 0,
         merged: 0,
         ids: [],
-        messages: messages.length,
+        messages: pending.length,
         triggerTurns,
         embedded: 0,
+        segments: 0,
       };
     }
 
-    const groupChat = kind ? kind === 'group' : detectGroupChat(messages);
-    const conversation = formatMessages(messages, { maxChars: num(this.cfg.extractMaxBufferChars, DEFAULT_MAX_BUFFER_CHARS) });
-    if (!conversation) {
-      // 全是空消息：直接标记以便不再反复占位（无内容可抽）
-      dbm.markExtracted(this.db, messages.map((m) => m.id));
-      return { skipped: true, reason: 'empty-conversation', created: 0, merged: 0, ids: [], messages: messages.length, embedded: 0 };
+    // O05：一次运行最多消费若干段，逐段推进游标；
+    // R10：失败只记录「这一段」的窗口，下次重试的输入范围不变，绝不把新消息并进来。
+    const maxSegments = Math.max(1, num(this.cfg.extractMaxSegmentsPerRun, DEFAULT_MAX_SEGMENTS_PER_RUN));
+    const maxRetries = Math.max(0, num(this.cfg.extractMaxSegmentRetries, DEFAULT_MAX_SEGMENT_RETRIES));
+
+    let created = 0;
+    let merged = 0;
+    const ids = [];
+    let atoms = 0;
+    let embedded = 0;
+    let consumed = 0;
+    let segments = 0;
+    let lastReason = null;
+    let failure = null;
+
+    for (let segmentIndex = 0; segmentIndex < maxSegments; segmentIndex += 1) {
+      if (signal && signal.aborted) {
+        if (!failure) failure = Object.assign(new Error('aborted'), { name: 'AbortError' });
+        break;
+      }
+
+      // 每一段都重新读待抽取消息：上一段落库后游标已推进，这里拿到的是「下一段」
+      // O13：先剔除合成消息（注入的提示词/目标续轮/定时触发等），它们不该进记忆
+      const scan = this._scanPending(sid);
+      const available = scan.kept;
+      if (scan.dropped.length) {
+        // 合成消息直接标记已处理，否则它们会永远占据 pending 并反复触发阈值判断
+        dbm.markExtracted(this.db, scan.dropped.map((d) => Number(d.id)).filter(Number.isFinite));
+        this.logger.debug(
+          `[extract] session=${sid} 跳过 ${scan.dropped.length} 条合成消息（${[...new Set(scan.dropped.map((d) => d.kind || 'unknown'))].join(',')}）`,
+        );
+      }
+      if (!available.length) break;
+      const plan = this._planSegment(available, { force, triggerTurns, sessionId: sid });
+      if (!plan.segment.length) {
+        lastReason = plan.reason;
+        break;
+      }
+
+      const messages = plan.segment;
+      const anchor = cursorAnchorOf(messages);
+      const state = readExtractState(this.db, sid);
+      const pendingWin = state.extract_pending && typeof state.extract_pending === 'object' ? state.extract_pending : null;
+      const retryCount = Number(pendingWin?.retryCount || 0);
+
+      const groupChat = kind ? kind === 'group' : detectGroupChat(messages);
+      const conversation = formatMessages(messages, { maxChars: num(this.cfg.extractMaxBufferChars, DEFAULT_MAX_BUFFER_CHARS) });
+      if (!conversation) {
+        // 全是空消息：直接标记以便不再反复占位（无内容可抽）
+        dbm.markExtracted(this.db, messages.map((m) => m.id));
+        writeExtractState(this.db, sid, { extract_pending: null });
+        consumed += messages.length;
+        segments += 1;
+        lastReason = 'empty-conversation';
+        continue;
+      }
+
+      const opId = this._writeOp({
+        opType: 'extract',
+        status: 'pending',
+        step: 'started',
+        payload: {
+          sessionId: sid,
+          messages: messages.length,
+          force: Boolean(force),
+          groupChat,
+          segment: segmentIndex + 1,
+          splitReason: plan.reason,
+          retryCount,
+          window: anchor ? [messages[0]?.id ?? null, anchor.id] : null,
+        },
+      });
+
+      try {
+        const parsed = await this._complete({
+          conversation,
+          sessionId: sid,
+          personaId,
+          groupChat,
+          source: 'auto',
+          signal,
+          participantNames: participantNamesOf(messages),
+        });
+        const persisted = await this._persist({
+          parsed, sessionId: sid, personaId, groupChat, source: 'auto', messages, signal,
+        });
+        // 只有成功落库才推进游标（失败时消息保持未抽取，下一轮重试）
+        dbm.markExtracted(this.db, messages.map((m) => m.id));
+        writeExtractState(this.db, sid, { extract_pending: null, last_extract_at: dbm.nowSec() });
+        this._updateOp(opId, {
+          status: 'done',
+          step: 'committed',
+          payload: { created: persisted.created, merged: persisted.merged, ids: persisted.ids },
+        });
+        this.logger.info(
+          `[extract] session=${sid} 第 ${segmentIndex + 1} 段完成：消息 ${messages.length} 条 → 新增 ${persisted.created}，合并 ${persisted.merged}`,
+        );
+        created += persisted.created;
+        merged += persisted.merged;
+        ids.push(...persisted.ids);
+        atoms += Number(persisted.atoms || 0);
+        embedded += Number(persisted.embedded || 0);
+        consumed += messages.length;
+        segments += 1;
+        lastReason = null;
+      } catch (e) {
+        const aborted = Boolean(signal && signal.aborted) || e?.name === 'AbortError';
+        const nextRetry = retryCount + 1;
+        this._fail(opId, e, { signal, messages, sessionId: sid, startedAt, step: 'llm_call', segment: segmentIndex + 1 });
+
+        if (aborted) {
+          failure = e;
+          break;
+        }
+        if (nextRetry > maxRetries) {
+          // 连续失败到上限：放弃这一段并**推进游标**，否则它会永久堵住后面的 backlog。
+          // 跳过不等于丢失 —— 消息仍在 messages 表里，只是不再参与抽取。
+          dbm.markExtracted(this.db, messages.map((m) => m.id));
+          writeExtractState(this.db, sid, { extract_pending: null });
+          this.logger.warn(
+            `[extract] session=${sid} 第 ${segmentIndex + 1} 段连续失败 ${retryCount} 次，放弃并推进游标（消息 ${messages.length} 条）`,
+          );
+          consumed += messages.length;
+          segments += 1;
+          failure = e;
+          lastReason = 'segment-abandoned';
+          continue;
+        }
+
+        // R10：记下**这一段**的窗口与重试次数；下次从这个窗口原样重试，
+        // 不把期间新到的消息并进来（否则窗口只会越试越大）。
+        writeExtractState(this.db, sid, {
+          extract_pending: {
+            firstId: Number(messages[0]?.id ?? 0),
+            lastId: anchor ? anchor.id : null,
+            lastTs: anchor ? anchor.ts : null,
+            retryCount: nextRetry,
+          },
+        });
+        failure = e;
+        lastReason = 'segment-failed';
+        break;
+      }
     }
 
-    const opId = this._writeOp({
-      opType: 'extract',
-      status: 'pending',
-      step: 'started',
-      payload: { sessionId: sid, messages: messages.length, force: Boolean(force), groupChat },
-    });
-
-    try {
-      const parsed = await this._complete({
-        conversation,
-        sessionId: sid,
-        personaId,
-        groupChat,
-        source: 'auto',
-        signal,
-      });
-      const persisted = await this._persist({
-        parsed, sessionId: sid, personaId, groupChat, source: 'auto', messages, signal,
-      });
-      // 只有成功落库才推进游标（失败时消息保持未抽取，下一轮重试）
-      dbm.markExtracted(this.db, messages.map((m) => m.id));
-      this._updateOp(opId, {
-        status: 'done',
-        step: 'committed',
-        payload: { created: persisted.created, merged: persisted.merged, ids: persisted.ids },
-      });
-      this.logger.info(
-        `[extract] session=${sid} 抽取完成：消息 ${messages.length} 条 → 新增 ${persisted.created}，合并 ${persisted.merged}`,
-      );
+    const remaining = dbm.pendingMessages(this.db, sid, 1).length;
+    if (failure) {
+      const aborted = Boolean(signal && signal.aborted) || failure?.name === 'AbortError';
       return {
         skipped: false,
-        created: persisted.created,
-        merged: persisted.merged,
-        ids: persisted.ids,
-        messages: messages.length,
-        atoms: persisted.atoms,
-        embedded: persisted.embedded,
+        failed: !aborted,
+        aborted,
+        created,
+        merged,
+        ids,
+        messages: consumed,
+        atoms,
+        embedded,
+        segments,
+        error: String(failure?.message || failure || 'unknown error'),
+        retryable: !aborted,
+        remaining,
+        reason: lastReason || undefined,
         elapsedMs: Date.now() - startedAt,
       };
-    } catch (e) {
-      return this._fail(opId, e, { signal, messages, sessionId: sid, startedAt, step: 'llm_call' });
     }
+
+    return {
+      skipped: false,
+      created,
+      merged,
+      ids,
+      messages: consumed,
+      atoms,
+      embedded,
+      segments,
+      remaining,
+      ...(lastReason ? { reason: lastReason } : {}),
+      elapsedMs: Date.now() - startedAt,
+    };
+  }
+
+  /**
+   * 规划本段要抽哪些消息（R10 + O05）。
+   *
+   * 关键规则（R10）：若上次失败留下了 `extract_pending` 窗口，**只重试那个窗口** ——
+   * 上限是当时那一段的最后一条（lastId / lastTs），期间新到的消息一律等这一段落库后再处理。
+   * 否则每次重试都会把更大的一批消息送给模型，越失败越大，最后必然永远失败。
+   *
+   * @param {Array<Record<string, any>>} available - 当前所有待抽取消息（时间升序）
+   * @param {{force?:boolean, triggerTurns?:number, sessionId?:string}} [o]
+   * @returns {{segment:Array<Record<string, any>>, reason:string|null, pending:number, retryCount:number}}
+   */
+  /**
+   * 读待抽取消息并剔除合成消息（O13）。
+   *
+   * 阈值判断、分段、窗口规划都应当基于**过滤后**的列表，
+   * 否则几十条注入的提示词会把「攒够 N 条」提前凑满，抽出来的却是空气。
+   *
+   * @param {string} sessionId
+   * @returns {{kept:Array<Record<string, any>>, dropped:Array<{id:any,kind:string|null,reason:string}>,
+   *   all:Array<Record<string, any>>}}
+   */
+  _scanPending(sessionId) {
+    const all = dbm.pendingMessages(this.db, sessionId, num(this.cfg.extractMaxMessages, 200));
+    const { kept, dropped } = filterSyntheticMessages(all);
+    return { kept, dropped, all };
+  }
+
+  _planSegment(available, { force = false, triggerTurns = DEFAULT_TRIGGER_TURNS, sessionId = null }: any = {}) {
+    const list = Array.isArray(available) ? available : [];
+    const state = sessionId ? readExtractState(this.db, String(sessionId)) : {};
+    const pendingWin = state && typeof state.extract_pending === 'object' ? state.extract_pending : null;
+    const retryCount = Number(pendingWin?.retryCount || 0);
+
+    if (pendingWin && retryCount > 0) {
+      // 只在原窗口内重试：按最后一条的 (ts, id) 截断，绝不扩大
+      // 注意 Number(null) === 0 是有限值：必须显式判空，否则锚点缺失会被当成
+      // 「截止到 0」或「全部通过」，两种都错。
+      const hasLastId = pendingWin.lastId !== null && pendingWin.lastId !== undefined && pendingWin.lastId !== '';
+      const hasLastTs = pendingWin.lastTs !== null && pendingWin.lastTs !== undefined && pendingWin.lastTs !== '';
+      const lastTs = hasLastTs ? Number(pendingWin.lastTs) : Number.NaN;
+      const lastId = hasLastId ? Number(pendingWin.lastId) : Number.NaN;
+      // 锚点不完整时退回按 id 上界（id 单调递增，比时间戳更可靠）
+      const useTime = Number.isFinite(lastTs) && Number.isFinite(lastId);
+      const bounded = (Number.isFinite(lastId) || useTime)
+        ? list.filter((m) => {
+          const id = Number(m.id);
+          if (!useTime) return Number.isFinite(lastId) ? id <= lastId : false;
+          const ts = Number(m.timestamp);
+          return ts < lastTs || (ts === lastTs && id <= lastId);
+        })
+        : [];
+      if (bounded.length) {
+        return { segment: bounded, reason: 'retry-window', pending: list.length - bounded.length, retryCount };
+      }
+      // 窗口内的消息已经不存在（被清理）：清掉 pending，正常往下走
+      writeExtractState(this.db, String(sessionId), { extract_pending: null });
+    }
+
+    const plan = planExtractionSegment(list, {
+      maxMessages: num(this.cfg.extractMaxMessages, 200),
+      splitByDay: this.cfg.extractSplitByDay !== false,
+      gapMinutes: num(this.cfg.extractSplitGapMinutes, DEFAULT_SPLIT_GAP_MINUTES),
+    });
+    // 不足阈值且非 force：整批就是一段，交给调用方按原逻辑跳过
+    if (!plan.segment.length) return { segment: [], reason: plan.reason, pending: list.length, retryCount: 0 };
+    if (!force && plan.segment.length < triggerTurns) {
+      return { segment: [], reason: 'below-trigger', pending: list.length, retryCount: 0 };
+    }
+    return { ...plan, retryCount: 0 };
   }
 
   /**
@@ -1013,7 +1643,7 @@ class MemoryExtractor {
    * 调用模型拿结构化总结；带超时与取消（cfg.extractTimeoutMs）。
    * @returns {Promise<Record<string, any>>} 规范化后的 parsed summary
    */
-  async _complete({ conversation, sessionId, personaId, groupChat, source, signal }: any) {
+  async _complete({ conversation, sessionId, personaId, groupChat, source, signal, participantNames = [] }: any) {
     const existing = this._recentMemoriesForPrompt(sessionId);
     const { system, user } = prompts.buildExtractionPrompt({
       persona: this.cfg.persona || null,
@@ -1069,10 +1699,25 @@ class MemoryExtractor {
         try { this.diag({ ev: 'llm-fallback', sid: sessionId, ...info }); } catch { /* ignore */ }
       },
     });
-    const parsed = normalizeParsedSummary(value, { isGroupChat: groupChat });
+    const parsed = normalizeParsedSummary(value, { isGroupChat: groupChat, participantNames });
     parsed.source = source;
     if (parsed.quality === 'low') {
-      this.logger.warn('[extract] 总结质量偏低（low），仍会写入但会打质量标记');
+      // O17：拒绝要留**可定位**的原因，光说「质量 low」没法改
+      //（是模型偷懒用了泛称？还是输出被截断成纯标点？两者修法完全不同）
+      this.logger.warn(
+        `[extract] 总结质量偏低 session=${sessionId || '-'} reason=${parsed.quality_reason || 'unknown'}，仍会写入但会打质量标记`,
+      );
+      if (typeof this.diag === 'function') {
+        try {
+          this.diag({
+            ev: 'summary-quality-low',
+            sid: sessionId,
+            reason: parsed.quality_reason || 'unknown',
+            summaryChars: String(parsed.summary || '').length,
+            keyFacts: ensureList(parsed.key_facts).length,
+          });
+        } catch { /* 诊断不能影响主流程 */ }
+      }
     }
     return parsed;
   }
@@ -1098,9 +1743,11 @@ class MemoryExtractor {
   async _persist({ parsed, sessionId, personaId, groupChat, source, messages = [], signal = null }: any) {
     const atoms = this._atomsFromParsed(parsed, { sessionId, personaId });
     const ids = [];
+    const supersededIds = Array.isArray(parsed.superseded_memory_ids) ? parsed.superseded_memory_ids : [];
     let created = 0;
     let merged = 0;
     let embedded = 0;
+    let superseded = 0;
     const pendingVectors = []; // 循环末尾批量算（见 resolveBatchEmbedder）
     const sourceTurns = Array.isArray(messages) && messages.length
       ? `${messages[0].id}-${messages[messages.length - 1].id}`
@@ -1157,7 +1804,27 @@ class MemoryExtractor {
 
     embedded = await this._writeVectors(pendingVectors, { signal });
 
-    return { created, merged, ids, atoms: atoms.length, embedded };
+    // 先写入新证据，再标记旧记忆被替代；重复抽取不会重复累加计数。
+    for (const rawId of supersededIds) {
+      const oldId = Number(rawId);
+      if (ids.includes(oldId)) continue;
+      const old = dbm.getMemory(this.db, oldId);
+      if (!old || old.status === 'superseded' || old.status === 'forgotten') continue;
+      const keeperId = ids[0] || null;
+      dbm.updateMemory(this.db, oldId, {
+        status: 'superseded',
+        merged_into: keeperId,
+        meta: {
+          ...(old.meta || {}),
+          superseded_by: keeperId,
+          superseded_at: dbm.nowSec(),
+          supersede_reason: 'model_supersede',
+        },
+      });
+      superseded += 1;
+    }
+
+    return { created, merged, ids, atoms: atoms.length, embedded, superseded };
   }
 
   /** 结构化总结 → 原子数组（优先用模型给的 atoms，否则规则分类 key_facts）。 */
@@ -1713,6 +2380,8 @@ module.exports = {
   parseWeekdayTime,
   normalizeParsedSummary,
   validateSummaryQuality,
+  summaryQualityRejection,
+  GENERIC_REFERENCE,
   validateImportance,
   validateSentiment,
   validateResummarizeResult,
@@ -1720,14 +2389,30 @@ module.exports = {
   formatMessages,
   formatSenderInfo,
   detectGroupChat,
+  participantNamesOf,
   contentSimilarity,
   embeddingMode,
+  // 合成消息过滤（O13）
+  HUMAN_SOURCE_KINDS,
+  sourceKindOf,
+  classifyMessageSource,
+  filterSyntheticMessages,
+  // 工具轮次（O16；需采集侧补写 metadata.tool_calls 才生效）
+  toolRoundInfo,
+  // 抽取窗口（R10/O05）
+  findWindowSplitBoundary,
+  planExtractionSegment,
+  cursorAnchorOf,
+  readExtractState,
+  writeExtractState,
   // 可复用的基础设施（其它模块/测试也可以直接用）
   writeOp,
   updateOp,
   resolveLlmKey,
+  llmEndpointList,
   callLlmJson,
   resolveEmbedder,
+  resolveBatchEmbedder,
   writeMemoryVector,
   relatedContextFor,
   similarMemoriesFor,

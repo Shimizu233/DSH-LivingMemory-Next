@@ -1,4 +1,5 @@
 'use strict';
+const atom = require('./atom');
 /**
  * SQLite 存储层（node:sqlite 内建，无需原生编译）。
  *
@@ -14,9 +15,28 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 
-const SCHEMA_VERSION = 1;
+/**
+ * 库结构契约版本（写进 meta.schema_version）。
+ * 2 = 图入口 FTS 改为 CJK「单字 + 相邻二字组」词元格式（见 graph_fts_version）。
+ */
+const SCHEMA_VERSION = 2;
+
+/**
+ * 图入口 FTS（graph_entries_fts.content）的词元格式版本。
+ * 1 = 存 CJK 单字 + 相邻二字组（当前格式）；旧库为 0/缺失，首次打开时幂等回填。
+ * 独立于 SCHEMA_VERSION：换词元格式不需要动表结构，只需重灌这张虚拟表。
+ */
+const GRAPH_FTS_VERSION = 1;
+const GRAPH_FTS_VERSION_KEY = 'graph_fts_version';
+/** 回填/校验时分批读取，避免一次性把整张 graph_entries 拉进内存。 */
+const FTS_BACKFILL_BATCH = 500;
+
+// CJK 连续段（同 upstream GraphStore._CJK_RUN，扩到基本区 + 扩展 A/兼容区）。
+// 只匹配单个 BMP 码点，保证 JS 与 SQLite 对「字」的计数口径一致（都是 UTF-16 码元）。
+const CJK_RUN_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/g;
 
 const DDL = [
   // ── 记忆原子 ───────────────────────────────────────────────
@@ -169,32 +189,268 @@ const DDL = [
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`,
 ];
 
+// 图索引类 DDL 单独一段：全部 IF NOT EXISTS，旧库上重复执行安全，
+// 顺序上放在 FTS 回填之前，便于任何一次打开都幂等补齐。
+const GRAPH_INDEX_DDL = [
+  // 图入口 -> 边的反查（按 edge_id 清理孤儿/级联查询用）
+  'CREATE INDEX IF NOT EXISTS idx_graph_entries_edge_id ON graph_entries(edge_id)',
+  // 边按 memory 批量删除 + 语义合并查找
+  'CREATE INDEX IF NOT EXISTS idx_graph_edges_semantic ON graph_edges(source_node_id, target_node_id, relation_type)',
+  // 条目节点反查（entriesForNodeIds 的 JOIN 侧）
+  'CREATE INDEX IF NOT EXISTS idx_graph_entry_nodes_node ON graph_entry_nodes(node_id)',
+];
+
 function nowSec() {
   return Date.now() / 1000;
 }
 
 /**
  * 打开数据库并确保 schema 存在。
+ *
+ * 失败语义（R01）：PRAGMA 或建表任一步抛错时，**关闭已打开的连接**再把原始
+ * sqlite 错误包一层重新抛出，消息里带上库路径与失败阶段，便于定位
+ * 「为什么这次启动没起来」（旧实现会漏掉句柄，且堆栈里看不出是哪个库）。
+ *
  * @param {string} dbPath
- * @returns {{db: import('node:sqlite').DatabaseSync, close: () => void, path: string}}
+ * @returns {{db: import('node:sqlite').DatabaseSync,
+ *            close: () => void,
+ *            path: string,
+ *            transaction: <T>(fn: () => T) => T,
+ *            graphFtsVersion: () => number}}
  */
 function openDb(dbPath) {
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  const db = new DatabaseSync(dbPath);
-  db.exec('PRAGMA journal_mode = WAL');
-  db.exec('PRAGMA synchronous = NORMAL');
-  db.exec('PRAGMA busy_timeout = 5000');
-  db.exec('PRAGMA foreign_keys = ON');
-  ensureSchema(db);
-  return { db, path: dbPath, close: () => { try { db.close(); } catch { /* ignore */ } } };
+  let db = null;
+  try {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    db = new DatabaseSync(dbPath);
+    db.exec('PRAGMA journal_mode = WAL');
+    db.exec('PRAGMA synchronous = NORMAL');
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.exec('PRAGMA foreign_keys = ON');
+    // O22：临时表/排序结果放内存，避免 /tmp 或 %TEMP% 写盘抖动与配额问题
+    db.exec('PRAGMA temp_store = MEMORY');
+    ensureSchema(db);
+  } catch (e) {
+    closeQuietly(db);
+    throw wrapOpenError(dbPath, e);
+  }
+  return {
+    db,
+    path: dbPath,
+    close: () => closeQuietly(db),
+    transaction: (fn) => transaction(db, fn),
+    graphFtsVersion: () => graphFtsVersion(db),
+  };
+}
+
+/** 关闭连接；关闭本身失败不覆盖原始错误（R01 的「尽力关闭」）。 */
+function closeQuietly(db) {
+  if (!db) return;
+  try {
+    if (typeof db.isOpen === 'boolean' && !db.isOpen) return;
+    db.close();
+  } catch { /* ignore：关闭失败只影响资源回收，不能盖住真实原因 */ }
+}
+
+/**
+ * 把「打开/建库失败」统一包成带路径与阶段的错误。
+ * @param {string} dbPath
+ * @param {any} cause
+ * @returns {Error & {dbPath: string, phase: string, cause?: any}}
+ */
+function wrapOpenError(dbPath, cause) {
+  const message = String(cause?.message || cause || 'unknown error');
+  const phase = /unable to open database file|cannot open database/i.test(message)
+    ? 'open'
+    : 'pragmas/schema';
+  const failure = new Error(
+    `[db] 打开数据库失败（${phase === 'open' ? '建连' : 'PRAGMA/schema'}）: ${dbPath}: ${message}`,
+    { cause },
+  ) as Error & { dbPath: string; phase: string; cause?: any };
+  failure.name = 'DatabaseOpenError';
+  failure.dbPath = dbPath;
+  failure.phase = phase;
+  return failure;
 }
 
 function ensureSchema(db) {
   for (const stmt of DDL) db.exec(stmt);
-  const cur = db.prepare('SELECT value FROM meta WHERE key = ?').get('schema_version');
-  if (!cur) {
-    db.prepare('INSERT INTO meta(key, value) VALUES(?, ?)').run('schema_version', String(SCHEMA_VERSION));
-    db.prepare('INSERT INTO meta(key, value) VALUES(?, ?)').run('created_at', String(nowSec()));
+  migrateSchema(db);
+}
+
+/**
+ * 幂等迁移：建索引 → 版本标记 / FTS 词元格式回填。
+ *
+ * 迁移只做「补」不做「清」：除了 graph_entries_fts（虚拟表，内容可由
+ * graph_entries.content 完全重建）之外不删任何业务行；memories / graph_nodes /
+ * graph_edges / graph_entries / messages 一律原样保留。
+ */
+function migrateSchema(db) {
+  for (const stmt of GRAPH_INDEX_DDL) db.exec(stmt);
+
+  const stampCreated = !readMeta(db, 'schema_version');
+  const storedVersion = Number(readMeta(db, 'schema_version') || 0) || 0;
+  if (storedVersion < SCHEMA_VERSION) writeMeta(db, 'schema_version', String(SCHEMA_VERSION));
+  if (stampCreated && !readMeta(db, 'created_at')) writeMeta(db, 'created_at', String(nowSec()));
+
+  ensureGraphEntryFts(db);
+  sweepLegacyOrphansOnce(db);
+}
+
+function readMeta(db, key) {
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key);
+  return row ? String(row.value ?? '') : null;
+}
+
+function writeMeta(db, key, value) {
+  db.prepare('INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run(key, String(value));
+}
+
+/** 当前库的图入口 FTS 词元格式版本（0 = 旧格式或未标记）。 */
+function graphFtsVersion(db) {
+  return Number(readMeta(db, GRAPH_FTS_VERSION_KEY) || 0) || 0;
+}
+
+/**
+ * CJK 连续段展开成「单字 + 相邻二字组」，非 CJK 片段原样保留。
+ *
+ * 与 upstream GraphStore._tokenize_cjk_text 同口径：为什么需要它 ——
+ * FTS5 的 unicode61 把整句中文当成一个词元，2 字中文词（人名、地名、短实体）
+ * 无法命中；展开后 `备用钥匙` 会同时产出 `备 用 钥 匙 备用 用钥 钥匙`，
+ * 于是「钥匙」这类短查询、以及 jieba 未能对齐切分的长词都能命中。
+ * 本仓库**不**在这里套 jieba：jieba 切分随词典版本变化，会把索引格式绑死在
+ * 运行时依赖上；字符 n-gram 对 FTS 召回足够，且与运行时无关、可重现。
+ *
+ * @param {string} value
+ * @returns {string} 空格分隔、去重的词元串（可直接喂 unicode61）
+ */
+function tokenizeCjkText(value) {
+  const text = String(value ?? '');
+  if (!text) return '';
+  const tokens = [];
+  for (const match of text.matchAll(CJK_RUN_RE)) {
+    const run = match[0];
+    // 先二字组再单字：词元总数不变（最后去重），只是让更有区分度的二字组排在
+    // 前面，debug 时肉眼扫词元串更容易判断格式（顺序同上游 _tokenize_cjk_text）。
+    for (let i = 0; i + 1 < run.length; i++) tokens.push(run.slice(i, i + 2));
+    for (let i = 0; i < run.length; i++) tokens.push(run[i]);
+  }
+  for (const part of text.split(CJK_RUN_RE)) {
+    const trimmed = part.trim();
+    if (trimmed) tokens.push(trimmed);
+  }
+  return [...new Set(tokens)].join(' ');
+}
+
+/**
+ * 校验 / 回填图入口 FTS，并在完成后打版本标记（R06）。
+ *
+ * 判定「需要回填」的两个条件（任一成立即回填）：
+ *   1. meta.graph_fts_version < GRAPH_FTS_VERSION（旧库 / 首次升级）；
+ *   2. 版本已是最新但 FTS 行数少于 graph_entries（外部工具清理过虚拟表、
+ *      或历史写入漏写）—— 只补缺失的 entry_id，不动已有行。
+ *
+ * 回填在**一个事务**里完成（DELETE 虚拟表 + 按主键游标分批 INSERT），中途失败
+ * 整体回滚、版本标记不会前进，下次打开自动重试 —— 幂等：已是新格式且行数齐全的
+ * 库不写任何一个字节。
+ */
+function ensureGraphEntryFts(db) {
+  const current = graphFtsVersion(db);
+  if (current >= GRAPH_FTS_VERSION && !graphEntryFtsHasGaps(db)) return false;
+
+  transaction(db, () => {
+    if (current < GRAPH_FTS_VERSION) {
+      // 全量重灌：graph_entries_fts 是虚拟表，内容完全由 graph_entries.content 派生
+      db.exec('DELETE FROM graph_entries_fts');
+      backfillGraphEntryFts(db, null);
+    } else {
+      // 版本已最新、只是缺行：只补 FTS 里没有的 entry_id
+      backfillGraphEntryFts(db, missingEntryIds(db));
+    }
+    writeMeta(db, GRAPH_FTS_VERSION_KEY, String(GRAPH_FTS_VERSION));
+  });
+  return true;
+}
+
+function graphEntryFtsHasGaps(db) {
+  const row = db.prepare(`SELECT
+      (SELECT COUNT(*) FROM graph_entries) AS entries,
+      (SELECT COUNT(*) FROM graph_entries_fts) AS fts_rows`).get();
+  return Number(row.fts_rows || 0) < Number(row.entries || 0);
+}
+
+function missingEntryIds(db) {
+  return db.prepare(`SELECT ge.id, ge.content FROM graph_entries ge
+      WHERE ge.id NOT IN (SELECT DISTINCT entry_id FROM graph_entries_fts)
+      ORDER BY ge.id`).all().map((row) => ({ id: Number(row.id), content: row.content }));
+}
+
+/**
+ * 逐批把条目正文写成 bigram 词元。`rows === null` 表示全表回填。
+ * 用主键游标分页，避免 OFFSET 在大表上的线性代价。
+ */
+function backfillGraphEntryFts(db, rows) {
+  const insert = db.prepare('INSERT INTO graph_entries_fts(content, entry_id) VALUES (?, ?)');
+  if (rows) {
+    for (const row of rows) insert.run(tokenizeCjkText(row.content), row.id);
+    return;
+  }
+  let cursor = 0;
+  const select = db.prepare('SELECT id, content FROM graph_entries WHERE id > ? ORDER BY id LIMIT ?');
+  for (;;) {
+    const batch = select.all(cursor, FTS_BACKFILL_BATCH);
+    if (!batch.length) break;
+    for (const row of batch) insert.run(tokenizeCjkText(row.content), Number(row.id));
+    cursor = Number(batch[batch.length - 1].id);
+  }
+}
+
+/**
+ * 历史遗留孤儿节点的一次性清扫（R05 的配套迁移）。
+ *
+ * 旧版 deleteMemoryGraph 用的是「全表 NOT IN」清扫，性能差且语义含糊；这里在
+ * 升级时做一次**有界**清扫并打标记，之后孤儿清理只发生在写路径的局部范围里。
+ * 只删「既没有边引用、也没有条目引用」的节点 —— 有引用的节点一个都不动。
+ */
+function sweepLegacyOrphansOnce(db) {
+  if (readMeta(db, 'graph_orphan_sweep_version')) return;
+  transaction(db, () => {
+    db.prepare(`DELETE FROM graph_nodes
+        WHERE NOT EXISTS (SELECT 1 FROM graph_edges WHERE source_node_id = graph_nodes.id)
+          AND NOT EXISTS (SELECT 1 FROM graph_edges WHERE target_node_id = graph_nodes.id)
+          AND NOT EXISTS (SELECT 1 FROM graph_entry_nodes WHERE node_id = graph_nodes.id)`).run();
+    writeMeta(db, 'graph_orphan_sweep_version', '1');
+  });
+}
+
+// ── 事务 ──────────────────────────────────────────────────
+
+/**
+ * 在单个写事务里跑 fn。可嵌套：外层 BEGIN IMMEDIATE，内层用 SAVEPOINT。
+ *
+ * node:sqlite 没有事务辅助函数，而 db.exec('BEGIN') 不能重入，图谱写路径里
+ * 「删旧 + 写新」「写点 + 写边 + 写条目」必须整体成功或整体不留痕，所以这里
+ * 自己维护一层（同连接的嵌套用保存点，失败只回滚内层）。
+ *
+ * @template T
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {() => T} fn
+ * @returns {T}
+ */
+function transaction(db, fn) {
+  const nested = Boolean(db.isTransaction);
+  const savepoint = `lm_sp_${crypto.randomBytes(6).toString('hex')}`;
+  db.exec(nested ? `SAVEPOINT ${savepoint}` : 'BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    db.exec(nested ? `RELEASE ${savepoint}` : 'COMMIT');
+    return result;
+  } catch (e) {
+    try {
+      db.exec(nested ? `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}` : 'ROLLBACK');
+    } catch { /* 回滚失败（连接已坏）时保留原始错误 */ }
+    throw e;
   }
 }
 
@@ -291,7 +547,7 @@ function hydrate(row) {
   let meta = {};
   try { entities = JSON.parse(row.entities || '[]'); } catch { /* ignore */ }
   try { meta = JSON.parse(row.meta || '{}'); } catch { /* ignore */ }
-  return { ...row, entities, meta };
+  return { ...row, atom_type: atom.normalizeAtomType(row.atom_type, { warn: (message) => process.emitWarning(message) }), entities, meta };
 }
 
 /**
@@ -349,7 +605,11 @@ function stats(db) {
     active: Number(totals.active || 0),
     last24h: Number(totals.last24h || 0),
     byStatus: Object.fromEntries(byStatus.map((r) => [r.status, Number(r.c)])),
-    byType: Object.fromEntries(byType.map((r) => [r.atom_type, Number(r.c)])),
+    byType: Object.fromEntries(Object.entries(byType.reduce((acc, row) => {
+      const type = atom.normalizeAtomType(row.atom_type);
+      acc[type] = (acc[type] || 0) + Number(row.c);
+      return acc;
+    }, {}))),
     messages: Number(msg.c || 0),
     pendingMessages: Number(pending.c || 0),
     graphNodes: Number(nodes.c || 0),
@@ -408,9 +668,13 @@ function num(v, dflt) {
 
 module.exports = {
   SCHEMA_VERSION,
+  GRAPH_FTS_VERSION,
   nowSec,
   openDb,
   ensureSchema,
+  transaction,
+  tokenizeCjkText,
+  graphFtsVersion,
   insertMemory,
   updateMemory,
   deleteMemory,

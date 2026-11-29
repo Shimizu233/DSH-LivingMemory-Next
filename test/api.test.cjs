@@ -306,6 +306,17 @@ test('GET /api/stats 返回看板统计结构', async () => {
   assert.ok(Array.isArray(data.recent_sessions));
 });
 
+test('GET /api/diag 返回只读诊断与备份概览', async () => {
+  const res = await call(ws, 'GET', `${BASE}/api/diag`);
+  assert.equal(res.status, 200, res.text);
+  assert.equal(res.json.ok, true);
+  assert.equal(res.json.data.readOnly, true);
+  assert.equal(res.json.data.quickCheck.ok, true);
+  assert.equal(res.json.data.references.readOnly, true);
+  assert.equal(res.json.data.references.autoCleanup, false);
+  assert.ok(res.json.data.backups);
+});
+
 // ── 记忆列表 / 分页 ─────────────────────────────────────────
 
 test('GET /api/memories 分页与总数正确', async () => {

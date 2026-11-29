@@ -43,6 +43,10 @@ async function main() {
   section('配置');
   const { resolveConfig } = require('../dist/src/config');
   const cfg = resolveConfig({});
+  const configIssues = require('../dist/src/config').diagnoseEnvironment(process.env);
+  if (configIssues.length) {
+    for (const issue of configIssues) console.log(`CONFIG WARN   ${issue.name}（${issue.key}）: ${issue.reason}`);
+  } else console.log('CONFIG        环境变量类型检查通过');
   console.log('db            ', cfg.dbPath);
   console.log('autoRecall    ', cfg.autoRecall, '| capture', cfg.capture, '| dashboard', cfg.dashboard);
   console.log('llm           ', `${cfg.llmModel} @ ${cfg.llmBaseUrl}`, '| keyRef', cfg.llmApiKeyRef);

@@ -35,6 +35,8 @@ const graph = require('./graph');
 const llm = require('./llm');
 const { tokenizeQuery, toFtsQuery } = require('./jieba');
 const { weightOf } = require('./atom');
+const { finiteNumber, normalizeTimestampSeconds } = require('./time');
+const { assertEmbeddingDimension } = require('./vector');
 
 const DEFAULT_RRF_K = 60;
 const DEFAULT_STATUSES = Object.freeze(['active']);
@@ -210,8 +212,22 @@ async function vectorChannel(db, cfg, query, {
   if (!queryVector || !queryVector.length) return { ranked: [], skipped: 'empty embedding' };
 
   const scanLimit = Math.max(1, num(cfg.vectorScanLimit, DEFAULT_VECTOR_SCAN_LIMIT));
-  const rows = db.prepare('SELECT id, vector, status, session_id, persona_id, scope FROM memories WHERE vector IS NOT NULL LIMIT ?')
-    .all(scanLimit);
+  const where = ['vector IS NOT NULL'];
+  const params = [];
+  if (statuses.length) {
+    where.push(`status IN (${statuses.map(() => '?').join(',')})`);
+    params.push(...statuses);
+  }
+  if (scope === 'session-only' && sessionId) {
+    where.push('session_id = ?');
+    params.push(sessionId);
+  } else if (scope === 'session-first' && sessionId) {
+    where.push("(session_id = ? OR session_id IS NULL OR session_id = '' OR scope = 'global')");
+    params.push(sessionId);
+  }
+  params.push(scanLimit);
+  const rows = db.prepare(`SELECT id, vector, status, session_id, persona_id, scope FROM memories
+    WHERE ${where.join(' AND ')} ORDER BY id LIMIT ?`).all(...params);
   const statusSet = new Set(statuses);
   const scored = [];
   for (const row of rows) {
@@ -248,6 +264,7 @@ function makeDefaultEmbedder(cfg, credentials, llmClient = llm) {
       timeoutMs: num(cfg.embeddingTimeoutMs, 30000),
       signal,
     });
+    assertEmbeddingDimension(vectors, cfg.embeddingDim);
     if (!vectors || !vectors.length) throw new Error('embedding 响应为空');
     return vectors[0];
   };
@@ -438,7 +455,9 @@ async function applyRerank(hits, {
     // fail-open：保持融合顺序与字段不变
     diagnostics.error = String(e?.message || e || 'rerank failed');
     diagnostics.ms = Date.now() - startedAt;
-    log.warn(`[recall] rerank 失败，保持融合顺序: ${diagnostics.error}`);
+    const timedOut = /timeout/i.test(String(e?.message || e));
+    diagnostics.timedOut = timedOut;
+    log.warn(`[recall] rerank ${timedOut ? '超时' : '失败'}，保持融合顺序: ${diagnostics.error}（ms=${diagnostics.ms}, timeoutMs=${timeoutMs}, candidates=${pool.length}）`);
     return { hits, diagnostics };
   }
 }
@@ -447,9 +466,9 @@ async function applyRerank(hits, {
  * 图谱路：查询词 → 节点种子 → PPR 扩散 → 邻居条目 → 源记忆。
  * 同 graph_keyword_retriever.py 的多跳聚合，但用 PPR 取代纯 LIKE 命中排序。
  */
-function graphChannel(db, cfg, tokens, { sessionId, logger }: any) {
+function graphChannel(db, cfg, tokens, { sessionId, statuses, logger }: any) {
   if (!tokens.length) return { ranked: [], pprByMemory: new Map(), seeds: [] };
-  const nodes = graph.matchNodeIds(db, tokens, { limit: num(cfg.graphSeedLimit, 40) });
+  const nodes = graph.matchNodeIds(db, tokens, { limit: num(cfg.graphSeedLimit, 40), statuses });
   if (!nodes.length) return { ranked: [], pprByMemory: new Map(), seeds: [] };
 
   const seeds = nodes.map((node) => node.id);
@@ -457,6 +476,7 @@ function graphChannel(db, cfg, tokens, { sessionId, logger }: any) {
     damping: num(cfg.graphPprDamping, 0.85),
     iters: num(cfg.graphPprIters, 20),
     limit: num(cfg.graphPprLimit, 5000),
+    statuses,
   });
   if (!ppr.size) return { ranked: [], pprByMemory: new Map(), seeds };
 
@@ -466,6 +486,7 @@ function graphChannel(db, cfg, tokens, { sessionId, logger }: any) {
     hops,
     limit: num(cfg.graphExpansionLimit, 48),
     sessionId,
+    statuses,
   });
   if (!memories.length) return { ranked: [], pprByMemory: new Map(), seeds };
 
@@ -595,7 +616,7 @@ async function searchMemories(db, {
   let graphRanked = [];
   let pprByMemory = new Map();
   try {
-    const graphResult = graphChannel(db, cfg, tokens, { sessionId, logger: log });
+    const graphResult = graphChannel(db, cfg, tokens, { sessionId, statuses: statusList, logger: log });
     graphRanked = graphResult.ranked;
     pprByMemory = graphResult.pprByMemory;
   } catch (e) {
@@ -607,6 +628,15 @@ async function searchMemories(db, {
   const routeWeights = { ...DEFAULT_ROUTE_WEIGHTS, ...(cfg.routeWeights || {}) };
   const routeLists = { fts: ftsRanked, vector: vectorRanked, decay: decayRanked, graph: graphRanked };
   const fused = rrfFuse(routeLists, { k: rrfK, weights: routeWeights });
+  // 衰减路只补充相关结果；词面、向量、图谱都没有命中时不注入无关记忆。
+  if (!ftsRanked.length && !vectorRanked.length && !graphRanked.length) {
+    empty.elapsedMs = Date.now() - started;
+    empty.diagnostics = {
+      fts: 0, vector: 0, decay: decayRanked.length, graph: 0,
+      candidateK, rerank: idleRerank,
+    };
+    return empty;
+  }
   if (!fused.size) {
     empty.elapsedMs = Date.now() - started;
     empty.diagnostics = {
@@ -644,7 +674,7 @@ async function searchMemories(db, {
   const graphRouteWeight = Math.max(0, num(cfg.graphRouteWeight, 0.15));
   const routeTotal = docRouteWeight + graphRouteWeight || 1;
   const crossRouteBonus = Math.max(0, num(cfg.crossRouteBonus, 0));
-  const threshold = num(minScore, NaN);
+  const threshold = num(minScore, num(cfg.recallMinScore, NaN));
 
   const hits = [];
   for (const item of pool) {
@@ -655,7 +685,7 @@ async function searchMemories(db, {
 
     const rrfNormalized = Math.min(1, item.rrf / maxRrf);
     const importance = clamp01(row.importance ?? 0.5);
-    const anchor = Number(row.last_accessed_at || row.created_at || now);
+    const anchor = normalizeTimestampSeconds(row.last_accessed_at || row.created_at) ?? now;
     const daysOld = Math.max(0, (now - anchor) / 86400);
     const recency = Math.exp(-decayRate * daysOld);
     const atomWeight = weightById.has(item.id)
@@ -697,7 +727,8 @@ async function searchMemories(db, {
       ppr: pprSignal,
       graph: graphSignal,
     };
-    hits.push({ id: item.id, memory: row, score, signals, rrf: item.rrf, ranks: item.rank });
+    const safeScore = Math.min(1, Math.max(0, finiteNumber(score, 0)));
+    hits.push({ id: item.id, memory: row, score: safeScore, signals, rrf: item.rrf, ranks: item.rank });
   }
 
   hits.sort((a, b) => b.score - a.score || b.rrf - a.rrf || a.id - b.id);
@@ -713,7 +744,13 @@ async function searchMemories(db, {
     llmClient,
   });
   const ordered = rerankResult.hits;
-  const filtered = Number.isFinite(threshold) ? ordered.filter((hit) => hit.score >= threshold) : ordered;
+  const filtered = Number.isFinite(threshold)
+    ? ordered.filter((hit) => {
+      // 词面与图谱证据不是向量相似度，不能被向量阈值误杀。
+      const lexicalOrGraph = hit.signals?.fts !== null || hit.signals?.graph !== null || hit.signals?.ppr !== null;
+      return lexicalOrGraph || hit.score >= threshold;
+    })
+    : ordered;
   const finalHits = filtered.slice(0, topK);
 
   return {

@@ -48,6 +48,7 @@ const DEFAULTS_RAW = /** @type {Readonly<Record<string, ConfigValue>>} */ ({
   atomMaxChars: 60,            // 单条记忆原子的正文上限（超过就按句边界截断，原文留 meta.atom_full）
   extractTimeoutMs: 120000,
   extractWatchdogMs: 180000,   // 单次抽取的总看门狗（含 key 解析/HTTP），超时就释放锁等下一轮
+  extractMaxConcurrent: 2,      // 所有会话合计最多同时跑两次模型抽取，避免启动补跑形成请求峰值
   catchUpOnStart: true,        // 激活后补跑积压会话（防止「阈值触发」被漏掉导致永远不抽取）
   catchUpDelayMs: 15000,       // 补跑延迟（等宿主启动完再干活）
 
@@ -197,4 +198,18 @@ function resolveConfig(raw = {}) {
   return cfg;
 }
 
-module.exports = { DEFAULTS, DEFAULT_DATA_DIR, resolveConfig, boolOf, numOf };
+/** doctor 专用：只报告非法环境变量，不阻止 DSH 启动，也不输出密钥值。 */
+function diagnoseEnvironment(env = process.env) {
+  const issues = [];
+  for (const [name, [key, kind]] of Object.entries(ENV_MAP)) {
+    const value = env[name];
+    if (value === undefined || value === '') continue;
+    if (kind === Number && !Number.isFinite(Number(value))) issues.push({ name, key, reason: '应为有限数字' });
+    if (kind === Boolean && !['1','0','true','false','yes','no','on','off'].includes(String(value).trim().toLowerCase())) {
+      issues.push({ name, key, reason: '应为布尔值（true/false、1/0、yes/no、on/off）' });
+    }
+  }
+  return issues;
+}
+
+module.exports = { DEFAULTS, DEFAULT_DATA_DIR, resolveConfig, boolOf, numOf, diagnoseEnvironment };

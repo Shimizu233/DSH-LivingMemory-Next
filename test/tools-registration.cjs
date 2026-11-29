@@ -50,4 +50,24 @@ test('tools.log 记录了 agent-created 的重复计数（诊断可用）', () =
   assert.ok(lines.some((l) => l.includes('"ev":"agent-created"')), '缺少 agent-created 记录');
 });
 
+test('volatile 配置在工具调用前重新解析，旧实例立即使用新值', async () => {
+  const { ctx, reg, createAgent } = makeFakeCtx({ apiKey: '' });
+  let recallTopK = 1;
+  plugin.apply(ctx, {
+    dataDir: tmpDir, dbPath: path.join(tmpDir, 'volatile.sqlite3'), capture: false,
+    autoRecall: false, dashboard: false, recallScope: 'global', recallMinScore: 0,
+    recallTopK: { get: () => recallTopK },
+  });
+  const { agentReg } = createAgent('sess-volatile');
+  const write = agentReg.tools.find((tool) => tool.name === 'memory_write');
+  const search = agentReg.tools.find((tool) => tool.name === 'memory');
+  await write.execute({ content: '配置热重载第一条', type: 'factual' }, {});
+  await write.execute({ content: '配置热重载第二条', type: 'factual' }, {});
+  const first = await search.execute({ action: 'search', query: '配置热重载' }, {});
+  assert.strictEqual(first.items.length, 1);
+  recallTopK = 2;
+  const second = await search.execute({ action: 'search', query: '配置热重载' }, {});
+  assert.strictEqual(second.items.length, 2);
+});
+
 test.after(() => { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ } });

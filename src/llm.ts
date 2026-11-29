@@ -8,6 +8,8 @@
  */
 
 const DEFAULT_TIMEOUT = 120000;
+/** 没配置任何端点时的兜底（与 src/config.ts 的 llmBaseUrl 默认值一致）。 */
+const DEFAULT_BASE_URL = 'https://api.deepseek.com/v1';
 
 class LlmError extends Error {
   /** 机器可读的错误码。 */
@@ -122,23 +124,83 @@ async function chat({ baseUrl, model, apiKey, messages, temperature = 0.2, maxTo
   return { content, usage: payload.usage || null, raw: payload };
 }
 
-/** 带重试的 chat（指数退避，最多 3 次）。 */
-async function chatRetry(opts, { retries = 2 } = {}) {
+/**
+ * 把「一个地址」或「地址数组」规范成去重、去空、带 /v1 兜底的候选列表。
+ *
+ * O19 兼容直连的备用端点：主地址排第一，其余按配置顺序作为回退候选。
+ * 这里只做**地址**层面的整理，不涉及密钥与路由决策 —— 主 DSH 路由仍由
+ * extract.callLlmJson 决定，只有它回退到兼容直连时才会用到这份列表。
+ *
+ * @param {string|string[]|null|undefined} value
+ * @returns {string[]} 至少返回一项（没有配置时返回 [DEFAULT_BASE_URL]）
+ */
+function endpointList(value) {
+  const raw = Array.isArray(value) ? value : [value];
+  const out = [];
+  for (const item of raw) {
+    const url = String(item ?? '').trim();
+    if (!url) continue;
+    // 去掉末尾斜杠，避免 /v1//chat/completions 这类双斜杠
+    const normalized = url.replace(/\/+$/, '');
+    if (!out.includes(normalized)) out.push(normalized);
+  }
+  if (!out.length) out.push(DEFAULT_BASE_URL);
+  return out;
+}
+
+/**
+ * 带端点回退的 chat 重试。
+ *
+ * 行为（O19）：
+ *   - `baseUrls` 可以是一个地址或地址数组；每个地址都会尝试 `retries + 1` 轮。
+ *   - 端点之间的切换**立即执行**（不发退避等待），因为换端点本身就是一次重试；
+ *     同一端点内的重试才做指数退避。
+ *   - 中途被 abort 就立刻抛出，不会继续试后面的端点。
+ *   - `onEndpointFail` 可选回调，供上层记录「哪个端点挂了」，便于诊断。
+ *
+ * 兼容性：不传 `baseUrls` 时行为与旧版完全一致（单端点 + 指数退避）。
+ *
+ * @param {object} opts - 透传给 chat 的参数；其中 baseUrl 会被逐个替换
+ * @param {{retries?:number, onEndpointFail?:(info:{baseUrl:string, error:Error})=>void}} [config]
+ */
+async function chatRetry(opts, { retries = 2, onEndpointFail = null }: { retries?: number; onEndpointFail?: ((info: { baseUrl: string; error: Error }) => void) | null } = {}) {
+  const { baseUrls: _ignoredUrls, retries: _ignoredRetries, onEndpointFail: _ignoredHook, ...requestOpts } = opts || {};
+  const endpoints = endpointList((opts as any)?.baseUrls ?? (opts as any)?.baseUrl);
   let lastErr;
-  for (let i = 0; i <= retries; i++) {
-    try { return await chat(opts); } catch (e) {
-      lastErr = e;
-      if (opts.signal?.aborted) throw e;
-      if (i === retries) break;
-      await sleep(400 * 2 ** i + Math.random() * 200, opts.signal);
+  for (const [endpointIndex, baseUrl] of endpoints.entries()) {
+    for (let i = 0; i <= retries; i++) {
+      try {
+        // 只透传 chat 认识的请求字段：baseUrls / retries 这类控制项绝不能进响应体
+        return await chat({ ...requestOpts, baseUrl });
+      } catch (e) {
+        lastErr = e;
+        if (opts?.signal?.aborted) throw e;
+        if (i === retries) break;
+        await sleep(400 * 2 ** i + Math.random() * 200, opts?.signal);
+      }
+    }
+    if (onEndpointFail && endpoints.length > 1) {
+      try { onEndpointFail({ baseUrl, error: lastErr }); } catch { /* 诊断回调不能影响主流程 */ }
+    }
+    // 还有备用端点：立刻换下一个端点，不做退避等待
+    if (endpointIndex < endpoints.length - 1) {
+      if (opts?.signal?.aborted) throw lastErr;
+      continue;
     }
   }
   throw lastErr;
 }
 
-/** 要求模型输出 JSON：剥离 ```json 围栏并取第一个平衡对象。 */
+/**
+ * 要求模型输出 JSON：剥离 ```json 围栏并取第一个平衡对象。
+ *
+ * 支持 `baseUrls`（地址数组，O19 兼容直连备用端点）：依次回退，
+ * 只有在**拿到文本**之后才解析 JSON —— 端点可用但输出不是 JSON 时，
+ * 换端点重发不会更聪明，那种情况应当直接失败让上层重试抽取。
+ */
 async function chatJson(opts) {
-  const { content, usage } = await chatRetry(opts);
+  const { onEndpointFail = null, retries = 2, ...chatOpts } = opts || {};
+  const { content, usage } = await chatRetry(chatOpts, { retries, onEndpointFail });
   return { value: parseJsonLoose(content), content, usage };
 }
 
@@ -258,4 +320,5 @@ function estimateTokens(text) {
 module.exports = {
   LlmError, chat, chatRetry, chatJson, parseJsonLoose, embed, rerank,
   toBlob, fromBlob, cosine, estimateTokens, resolveKey, joinUrl,
+  endpointList, DEFAULT_BASE_URL, DEFAULT_TIMEOUT,
 };
