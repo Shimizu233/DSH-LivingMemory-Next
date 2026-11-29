@@ -1,5 +1,5 @@
 {
-  "name": "dsh-livingmemory",
+  "name": "dsh-livingmemory-next",
   "version": "0.1.0",
   "private": true,
   "description": "Local long-term memory for DeepSeek Harness with automatic extraction, hybrid recall, lifecycle management, agent tools, and a 2D/3D dashboard.",

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * dsh-livingmemory — 宿主插件入口。
+ * dsh-livingmemory-next — 宿主插件入口。
  *
  * 提供本地长期记忆、混合召回、记忆工具、原生设置与 Web 看板。
  *
@@ -35,7 +35,7 @@ const {
 const { toFtsQuery, tokenizeQuery, tokenizeForIndex } = require('./src/jieba');
 const atom = require('./src/atom');
 
-const name = 'dsh-livingmemory';
+const name = 'dsh-livingmemory-next';
 
 const text = (fallback, edit = false) => {
   const schema = z.string().default(fallback);

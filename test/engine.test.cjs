@@ -28,7 +28,7 @@ const consolidateModule = require('../dist/src/consolidate');
 const extractModule = require('../dist/src/extract');
 const prompts = require('../dist/src/prompts');
 
-const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-livingmemory-engine-'));
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-livingmemory-next-engine-'));
 let dbSeq = 0;
 const openDbs = [];
 

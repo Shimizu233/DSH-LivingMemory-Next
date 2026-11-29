@@ -96,7 +96,7 @@ test('bundle uses the official loader shape', () => {
 test('module id equals the package name', () => {
   const { spec } = loadModule(readClient());
   assert.equal(spec.id, pkg.name, 'loader id must equal the package name');
-  assert.equal(spec.id, 'dsh-livingmemory');
+  assert.equal(spec.id, 'dsh-livingmemory-next');
 });
 
 test('entry exports inject + apply', () => {
@@ -219,7 +219,7 @@ test('the path check itself matches real home paths, not project prose', () => {
   const mustCatch = [
     win('C:', 'Users', 'somebody', 'project', 'dist', 'client.js'),
     win('D:', 'home', 'somebody', 'app.js'),
-    posix('', 'Users', 'somebody', 'dsh-livingmemory', 'dist', 'client.js'),
+    posix('', 'Users', 'somebody', 'dsh-livingmemory-next', 'dist', 'client.js'),
     posix('', 'home', 'somebody', 'app.js'),
     posix('', 'root', '.dsh', 'settings.yaml'),
   ];

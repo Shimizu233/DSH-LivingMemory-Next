@@ -1,5 +1,5 @@
 /**
- * dsh-livingmemory · 浏览器侧模块（官方 Client 半边）
+ * dsh-livingmemory-next · 浏览器侧模块（官方 Client 半边）
  *
  * 形态（对齐 DSH 0.2.3-alpha.3 的真实签名，不要凭记忆改）：
  *   · `exports.inject` 声明本模块要用的 Client 服务；Cordis 等它们到齐才跑 `apply`，
