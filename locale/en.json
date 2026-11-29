@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "LivingMemory",
+    "description": "Local long-term conversation memory with automatic extraction, hybrid recall, a 2D/3D knowledge graph, and memory tools. Configure it under Settings → Memory; the dashboard opens from the Memory conversation tab. Secrets use the DSH credential store first, with environment variables and the plugin data directory’s secrets.json as fallbacks."
+  }
+}

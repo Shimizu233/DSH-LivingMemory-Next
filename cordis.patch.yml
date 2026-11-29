@@ -1,0 +1,11 @@
+# dsh-livingmemory — bundle patch layer.
+# 向 profile 的组合树插入 LivingMemory 插件。
+#
+# 一个插件两项职责，通过 config.role 区分：
+#   - host  : 记忆引擎 + 自动召回注入 + 读写工具 + 看板 HTTP 端点（默认）
+#   - write : 只挂写工具与采集管道（用于把写权限收紧到指定 preset）
+- insert:
+    - id: livingmemory
+      name: dsh-livingmemory
+      config:
+        role: host

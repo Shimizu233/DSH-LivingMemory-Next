@@ -1,0 +1,16 @@
+LivingMemory for DeepSeek Harness
+=================================
+
+本作品包含 astrbot_plugin_livingmemory 2.8.1 的衍生内容。
+原项目作者：lxfight 及贡献者。
+原项目地址：https://github.com/lxfight-s-Astrbot-Plugins/astrbot_plugin_livingmemory
+
+原项目与本作品均采用 GNU Affero General Public License v3.0 or later
+（AGPL-3.0-or-later）发布。完整许可证见 LICENSE。
+
+第三方资源的版权与许可证随对应资源保留，包括：
+
+- web/assets/graph-3d.LICENSE.txt
+- web/vendor/LUCIDE_LICENSE
+
+这些 notices 不附加额外限制，也不改变各组件原有的许可条款。
