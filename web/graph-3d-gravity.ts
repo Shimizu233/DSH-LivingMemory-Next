@@ -115,10 +115,17 @@ export class MemoryGravity {
     const roots = new Set<number>(Array.from(this.hubs)), depths = new Uint8Array(count);
 
     /* hub 的质心：用每个节点所属 hub 的位置求平均，比包围盒中心更稳。 */
+    let centerCount = 0;
     for (let i = 0; i < count; i++) {
       const hub = this.hubs[this.communityIds[i]];
-      for (let axis = 0; axis < 3; axis++) this.center[axis] += this.base[hub * 3 + axis] / count;
+      if (!Number.isInteger(hub) || hub < 0 || hub >= count) continue;
+      const x = this.base[hub * 3], y = this.base[hub * 3 + 1], z = this.base[hub * 3 + 2];
+      if (![x, y, z].every(Number.isFinite)) continue;
+      this.center[0] += x; this.center[1] += y; this.center[2] += z;
+      centerCount++;
     }
+    if (centerCount) for (let axis = 0; axis < 3; axis++) this.center[axis] /= centerCount;
+    else this.center.fill(0);
 
     for (const i of this.order) {
       const parent = this.parents[i];

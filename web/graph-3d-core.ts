@@ -409,15 +409,15 @@ export function createSimulation(this: any, graph: PreparedGraph): SimulationRes
     const raw = graph.nodes[index], group = communities[communityIds[index]], hub = group.hub, parent = parents[index];
     const arm = armIds[index], armIndex = group.id * MAX_ARMS + arm;
     /* total 是这条臂上的叶数；没有臂（内部节点）时用整个 hub 的叶数。 */
-    const total = arm >= 0 ? armLeaves[armIndex] : leafCounts[hub];
+    const total = Math.max(1, arm >= 0 ? armLeaves[armIndex] : leafCounts[hub]);
 
     /* low 是节点在弧长上的起点，按兄弟顺序累加，兄弟之间不重叠。 */
     if (parent >= 0 && arm >= 0) {
       if (armIds[parent] < 0) { low[index] = armCursor[armIndex] / total; armCursor[armIndex] += leafCounts[index]; }
       else { low[index] = low[parent] + cursor[parent] / total; cursor[parent] += leafCounts[index]; }
     }
-    const fraction = low[index] + leafCounts[index] * 0.5 / total;
-    const firstLeaf = low[index] + 0.5 / total;
+    const fraction = Math.min(1, Math.max(0, low[index] + leafCounts[index] * 0.5 / total));
+    const firstLeaf = Math.min(1, Math.max(0, low[index] + 0.5 / total));
     const gType = group.galaxyType;
 
     /* 各形态的径向曲线：半径 = radius * radialCurve(弧长占比)。
@@ -433,7 +433,8 @@ export function createSimulation(this: any, graph: PreparedGraph): SimulationRes
     radial[index] = parent < 0 ? 0 : childCounts[index]
       ? radial[parent] + (endRadius - radial[parent]) / (heights[index] + 1)
       : group.radius * radialCurve(fraction);
-    const r = radial[index] / group.radius;
+    const r = Number.isFinite(radial[index]) && Number.isFinite(group.radius) && group.radius > 0
+      ? Math.max(0, radial[index] / group.radius) : 0;
 
     /* 三个伪随机交替相加 → 近似正态，用来做垂直厚度与角向抖动（确定的，可复现）。 */
     const u1 = ((index * 0.61803398875) % 1) * 2 - 1;
@@ -479,12 +480,16 @@ export function createSimulation(this: any, graph: PreparedGraph): SimulationRes
     const planar = gType === 0 ? Math.sqrt(1 - height * height) : 1 / Math.hypot(1, height);
     /* 椭圆稍微拉长一点，看起来更像侧视的椭圆星系而不是圆球。 */
     const ex = gType === 5 ? 1.12 : 1, ey = gType === 5 ? 0.88 : 1;
-    const x = Math.cos(angle) * planar * radial[index] * ex, y = Math.sin(angle) * planar * radial[index] * ey;
-    const z = (gType === 0 ? height : height * planar) * radial[index], frame = group.id * 9;
+    const safeRadius = Number.isFinite(radial[index]) ? radial[index] : 0;
+    const x = Math.cos(angle) * planar * safeRadius * ex, y = Math.sin(angle) * planar * safeRadius * ey;
+    const z = (gType === 0 ? height : height * planar) * safeRadius, frame = group.id * 9;
     /* 盘面局部坐标 → 世界坐标：先乘旋转矩阵，再加社区中心。 */
-    const homeX = group.x + frames[frame] * x + frames[frame + 3] * y + frames[frame + 6] * z;
-    const homeY = group.y + frames[frame + 1] * x + frames[frame + 4] * y + frames[frame + 7] * z;
-    const homeZ = group.z + frames[frame + 2] * x + frames[frame + 5] * y + frames[frame + 8] * z;
+    const homeX = Number.isFinite(group.x + frames[frame] * x + frames[frame + 3] * y + frames[frame + 6] * z)
+      ? group.x + frames[frame] * x + frames[frame + 3] * y + frames[frame + 6] * z : 0;
+    const homeY = Number.isFinite(group.y + frames[frame + 1] * x + frames[frame + 4] * y + frames[frame + 7] * z)
+      ? group.y + frames[frame + 1] * x + frames[frame + 4] * y + frames[frame + 7] * z : 0;
+    const homeZ = Number.isFinite(group.z + frames[frame + 2] * x + frames[frame + 5] * y + frames[frame + 8] * z)
+      ? group.z + frames[frame + 2] * x + frames[frame + 5] * y + frames[frame + 8] * z : 0;
     nodes[index] = {
       id: raw.id, type: raw.type || "other", community: group.id, radius: raw.size * 1.5,
       x: homeX, y: homeY, z: homeZ, homeX, homeY, homeZ,

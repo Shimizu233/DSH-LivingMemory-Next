@@ -488,7 +488,12 @@ export default class Graph3D {
       console.error('[livingmemory] 3D layout payload invalid', data);
       return;
     }
-    this.positions.array.set(data.positions);
+    const safePositions = new Float32Array(data.positions.length);
+    for (let i = 0; i < data.positions.length; i++) {
+      const value = Number(data.positions[i]);
+      safePositions[i] = Number.isFinite(value) ? Math.max(-100000, Math.min(100000, value)) : 0;
+    }
+    this.positions.array.set(safePositions);
     this._gravity = new MemoryGravity(this.graph!, data);
     /* 先用 0 秒推进一次，把布局位置换算成「已叠加引力偏移」的初始位置。 */
     this._gravity.advance(0, this.positions.array as Float32Array);
@@ -522,6 +527,12 @@ export default class Graph3D {
     this._updateRelations();
     this._layoutMs = data.layoutMs;
     this._fitScene();
+    /* 确保首次布局后镜头一定落在有限坐标上；异常数据不再把画面清空。 */
+    if (![this.camera.position.x, this.camera.position.y, this.camera.position.z].every(Number.isFinite)) {
+      this.camera.position.set(0, 0, Math.max(240, this._overviewDistance || 600));
+      this.controls.target.set(0, 0, 0);
+      this.controls.update();
+    }
     this._buildLabels();
     if (this.selection) this._applySelection();
     this._schedule();
@@ -574,14 +585,14 @@ export default class Graph3D {
         varying vec3 vColor; varying float vAlpha; varying float vStar; varying float vCore; varying float vPulsar; varying float vEmission; varying float vRing; varying vec2 vBeam;
         void main(){vec4 p=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*p;
         float linked=step(.5,aEmphasis);float chosen=step(1.5,aEmphasis);float hovered=1.-step(.5,abs(aIndex-hover));
-        gl_PointSize=clamp(aSize*10.*pow(abs(viewDistance/p.z),.6)*(1.+chosen*.55+hovered*.2+aPulsar*.55)*dpr,2.,90.*dpr);
+        gl_PointSize=clamp(aSize*14.*dpr,4.,90.*dpr);
         vColor=mix(color,vec3(1.,.8,.48),max(chosen,hovered*.5));
         vStar=aStar*(.85+.15*sin(pulseTime*.5+aIndex));vPulsar=aPulsar;
         vCore=mix(aStar<.01?1.:aStar>.9?.85:.55,1.,max(chosen,hovered));
         vEmission=aPulsar*pow(.5+.5*sin(pulseTime*1.3+aIndex*2.399963),5.);
         vBeam=vec2(cos(pulseTime*.6+aIndex),sin(pulseTime*.6+aIndex));
         vRing=.18+fract(pulseTime*.23+aIndex*.37)*.75;
-        vAlpha=max(hovered,mix(1.,mix(.09,1.,linked),focus))*(1.-smoothstep(1.4,4.6,-p.z/viewDistance));}`,
+        vAlpha=max(hovered,mix(1.,mix(.09,1.,linked),focus));}`,
       /* 核心高斯 + 外辉光 + 星光晕 + 十字星芒 + 脉冲星信标（扫过的光锥 + 扩散环）。 */
       fragmentShader: `varying vec3 vColor; varying float vAlpha; varying float vStar; varying float vCore; varying float vPulsar; varying float vEmission; varying float vRing; varying vec2 vBeam;
         void main(){vec2 point=gl_PointCoord-.5;float r=length(point)*2.;
@@ -597,7 +608,9 @@ export default class Graph3D {
         #include <colorspace_fragment>
         }`,
     });
-    this.points = new THREE.Points(geometry, material);
+    // 先用稳定的点材质保证节点可见，复杂发光效果在后续材质层叠加。
+    const visibleMaterial = new THREE.PointsMaterial({ color: '#d9d1bd', size: 5, sizeAttenuation: false, transparent: false, opacity: 1, depthWrite: false });
+    this.points = new THREE.Points(geometry, visibleMaterial);
     this.graphGroup.add(this.points);
 
     /* 关系线：索引决定绘制顺序（概览段在前），drawRange 切“概览 / 全部”。 */
@@ -877,10 +890,15 @@ export default class Graph3D {
    */
   _updateHomeFrame(): void {
     const sphere = this.points.geometry.boundingSphere!;
-    this._center = sphere.center.clone();
-    this._radius = Math.max(sphere.radius, 30);
+    const center = sphere.center.clone();
+    if (![center.x, center.y, center.z].every(Number.isFinite)) center.set(0, 0, 0);
+    const radius = Number.isFinite(sphere.radius) && sphere.radius > 0 ? sphere.radius : 120;
+    this._center = center;
+    this._radius = Math.max(radius, 30);
     const fov = THREE.MathUtils.degToRad(this.camera.fov / 2);
-    this._overviewDistance = this._radius / Math.sin(Math.min(fov, Math.atan(Math.tan(fov) * this.camera.aspect))) * 1.12;
+    const aspect = Number.isFinite(this.camera.aspect) && this.camera.aspect > 0 ? this.camera.aspect : 1;
+    const angle = Math.min(fov, Math.atan(Math.tan(fov) * aspect));
+    this._overviewDistance = Math.max(120, this._radius / Math.max(0.01, Math.sin(angle)) * 1.12);
     if (this.uniforms?.viewDistance) this.uniforms.viewDistance.value = this._overviewDistance;
     /* 远剪裁面要跟着放大，否则大图外缘会被裁掉。 */
     this.controls.maxDistance = Math.max(8000, this._overviewDistance * 3);
@@ -1257,6 +1275,26 @@ export default class Graph3D {
   /* ================================================================
      生命周期
      ================================================================ */
+  /** 调试读数：只读，供临时实例验收实际 3D 状态。 */
+  debugSnapshot(): Record<string, any> {
+    return {
+      active: this._active,
+      ready: this._ready,
+      nodes: this.graph?.nodes.length || 0,
+      links: this.graph?.links.length || 0,
+      graphChildren: this.graphGroup?.children.length || 0,
+      sceneChildren: this.scene?.children.length || 0,
+      camera: this.camera ? { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z, near: this.camera.near, far: this.camera.far } : null,
+      positions: this.positions?.array ? { length: this.positions.array.length, finite: Array.from(this.positions.array).filter(Number.isFinite).length, sample: Array.from(this.positions.array.slice(0, 12)) } : null,
+      bounds: this.points?.geometry?.boundingSphere ? { center: this.points.geometry.boundingSphere.center.toArray(), radius: this.points.geometry.boundingSphere.radius } : null,
+      width: this.width,
+      height: this.height,
+      uniforms: Object.fromEntries(Object.entries(this.uniforms || {}).map(([key, value]: [string, any]) => [key, value?.value])),
+      canvas: this.canvas ? { width: this.canvas.width, height: this.canvas.height } : null,
+      labels: this._labels?.length || 0,
+    };
+  }
+
   setActive(active: boolean): void {
     this._active = active;
     this.controls.enabled = active;

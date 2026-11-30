@@ -84,12 +84,22 @@ workerScope.onmessage = ({ data }: any) => {
     const hubs = new Uint32Array(communities.length), communityRadii = new Float32Array(communities.length);
     const galaxyTypes = new Uint8Array(communities.length);
     nodes.forEach((node: any, index: any) => {
-      positions.set([node.x, node.y, node.z], index * 3);
-      communityIds[index] = node.community;
+      const rawX = Number(node.homeX ?? node.x), rawY = Number(node.homeY ?? node.y), rawZ = Number(node.homeZ ?? node.z);
+      const x = Number.isFinite(rawX) ? rawX : Math.cos(index * 2.3999632297) * (80 + Math.sqrt(index) * 12);
+      const y = Number.isFinite(rawY) ? rawY : Math.sin(index * 2.3999632297) * (80 + Math.sqrt(index) * 12);
+      const z = Number.isFinite(rawZ) ? rawZ : ((index % 17) - 8) * 6;
+      const fallbackAngle = index * 2.3999632297;
+      const fallbackRadius = 80 + Math.sqrt(index) * 12;
+      positions.set([
+        Number.isFinite(x) ? x : Math.cos(fallbackAngle) * fallbackRadius,
+        Number.isFinite(y) ? y : Math.sin(fallbackAngle) * fallbackRadius,
+        Number.isFinite(z) ? z : ((index % 17) - 8) * 6,
+      ], index * 3);
+      communityIds[index] = Number.isFinite(node.community) ? node.community : 0;
     });
     communities.forEach((group: any) => {
-      hubs[group.id] = group.hub;
-      communityRadii[group.id] = group.radius;
+      hubs[group.id] = Number.isInteger(group.hub) && group.hub >= 0 && group.hub < nodes.length ? group.hub : 0;
+      communityRadii[group.id] = Number.isFinite(group.radius) ? group.radius : 1;
       galaxyTypes[group.id] = group.galaxyType;
     });
 
