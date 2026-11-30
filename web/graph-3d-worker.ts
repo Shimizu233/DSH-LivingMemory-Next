@@ -41,6 +41,7 @@ const workerScope = self as unknown as {
 };
 
 workerScope.onmessage = ({ data }: any) => {
+  try {
   /* 新请求进来先取消上一轮分片，防止旧布局把新图盖掉。 */
   clearTimeout(timer);
   if (!data.nodes.length) return;
@@ -60,6 +61,7 @@ workerScope.onmessage = ({ data }: any) => {
   let remaining = iterations;
 
   function step(this: any): void {
+    try {
     const count = Math.min(8, remaining);
     simulation.tick(count);
     remaining -= count;
@@ -90,7 +92,13 @@ workerScope.onmessage = ({ data }: any) => {
       galaxyTypes.buffer, parents.buffer, order.buffer, frames.buffer, ranges.buffer,
       bundlePairs.buffer, bundleWeights.buffer,
     ]);
+    } catch (error: any) {
+      workerScope.postMessage({ generation: data?.generation, layoutError: String(error?.message || error), stack: String(error?.stack || '') });
+    }
   }
 
   step();
+  } catch (error: any) {
+    workerScope.postMessage({ generation: data?.generation, layoutError: String(error?.message || error), stack: String(error?.stack || '') });
+  }
 };

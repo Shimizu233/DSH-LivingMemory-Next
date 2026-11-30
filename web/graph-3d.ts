@@ -254,7 +254,11 @@ export default class Graph3D {
     this._workerUrl = URL.createObjectURL(new Blob([__GRAPH_3D_WORKER_SOURCE__], { type: "text/javascript" }));
     this.worker = new Worker(this._workerUrl);
     this.worker.onmessage = ({ data }: MessageEvent<LayoutMessage>) => this._onLayout(data);
-    this.worker.onerror = (event: ErrorEvent) => { this.callbacks.onError?.(event.message); };
+    this.worker.onerror = (event: ErrorEvent) => {
+      const message = event.message || '3D Worker 加载失败';
+      this.callbacks.onError?.(message);
+      console.error('[livingmemory] 3D Worker error', event);
+    };
 
     this._bindPointerEvents();
 
@@ -367,7 +371,7 @@ export default class Graph3D {
         this._syncGravityHold();
         this._updateRelations();
         this.canvas.style.cursor = index < 0 ? "grab" : "pointer";
-        if (this.uniforms) this.uniforms.hover.value = index;
+        if (this.uniforms?.hover) this.uniforms.hover.value = index;
         this._buildLabels();
         this._schedule();
       });
@@ -459,6 +463,18 @@ export default class Graph3D {
   /** Worker 回包：接管位置、重建引力、构建尘埃与弧线、最后适配视角。 */
   _onLayout(data: LayoutMessage): void {
     if (data.generation !== this._generation) return;
+    if ((data as any).layoutError) {
+      this._ready = false;
+      this.callbacks.onError?.((data as any).layoutError);
+      console.error('[livingmemory] 3D layout worker failed', data);
+      return;
+    }
+    if (!data.positions || !data.indices || !data.hubs || !data.communityRadii) {
+      const message = '3D 布局返回不完整数据';
+      this.callbacks.onError?.(message);
+      console.error('[livingmemory] 3D layout payload invalid', data);
+      return;
+    }
     this.positions.array.set(data.positions);
     this._gravity = new MemoryGravity(this.graph!, data);
     /* 先用 0 秒推进一次，把布局位置换算成「已叠加引力偏移」的初始位置。 */
@@ -852,7 +868,7 @@ export default class Graph3D {
     this._radius = Math.max(sphere.radius, 30);
     const fov = THREE.MathUtils.degToRad(this.camera.fov / 2);
     this._overviewDistance = this._radius / Math.sin(Math.min(fov, Math.atan(Math.tan(fov) * this.camera.aspect))) * 1.12;
-    this.uniforms.viewDistance.value = this._overviewDistance;
+    if (this.uniforms?.viewDistance) this.uniforms.viewDistance.value = this._overviewDistance;
     /* 远剪裁面要跟着放大，否则大图外缘会被裁掉。 */
     this.controls.maxDistance = Math.max(8000, this._overviewDistance * 3);
     this.camera.far = Math.max(12000, this._overviewDistance * 5);
@@ -1035,7 +1051,7 @@ export default class Graph3D {
     if (this._savedCamera) {
       this._fly(this._savedCamera.position, this._savedCamera.target, 0, this._savedCamera.offset);
       this._savedCamera = null;
-    } else if (this.uniforms) { this.uniforms.focus.value = 0; this._setViewOffset(0, 0); }
+    } else if (this.uniforms?.focus) { this.uniforms.focus.value = 0; this._setViewOffset(0, 0); }
     this._buildLabels();
     this._schedule();
   }
@@ -1060,7 +1076,7 @@ export default class Graph3D {
   _fly(position: THREE.Vector3, target: THREE.Vector3, focus: number, offset: ViewOffset = { x: 0, y: 0 }): void {
     this._flight = {
       fromPosition: this.camera.position.clone(), fromTarget: this.controls.target.clone(),
-      position: position.clone(), target: target.clone(), fromFocus: this.uniforms.focus.value, focus,
+      position: position.clone(), target: target.clone(), fromFocus: this.uniforms?.focus?.value || 0, focus,
       fromOffset: { ...this._viewOffset }, offset,
       started: performance.now(),
       duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 1050,
@@ -1132,7 +1148,7 @@ export default class Graph3D {
     this._hover = -1;
     this._syncGravityHold();
     this._updateRelations();
-    if (this.uniforms) this.uniforms.hover.value = -1;
+    if (this.uniforms?.hover) this.uniforms.hover.value = -1;
     if (this.labelLayer) this._buildLabels();
     this._schedule();
   }
@@ -1167,7 +1183,7 @@ export default class Graph3D {
           this._galaxyPhases!.needsUpdate = true;
         }
         this._pulseClock += seconds;
-        this.uniforms.pulseTime.value = this._pulseClock;
+        if (this.uniforms?.pulseTime) this.uniforms.pulseTime.value = this._pulseClock;
       }
       this._lastMotionStamp = now;
     }
@@ -1178,7 +1194,7 @@ export default class Graph3D {
       const eased = t < 0.5 ? 16 * t ** 5 : 1 - (-2 * t + 2) ** 5 / 2;
       this.camera.position.lerpVectors(flight.fromPosition, flight.position, eased);
       this.controls.target.lerpVectors(flight.fromTarget, flight.target, eased);
-      this.uniforms.focus.value = THREE.MathUtils.lerp(flight.fromFocus, flight.focus, eased);
+      if (this.uniforms?.focus) this.uniforms.focus.value = THREE.MathUtils.lerp(flight.fromFocus, flight.focus, eased);
       this._setViewOffset(
         THREE.MathUtils.lerp(flight.fromOffset.x, flight.offset.x, eased),
         THREE.MathUtils.lerp(flight.fromOffset.y, flight.offset.y, eased));
