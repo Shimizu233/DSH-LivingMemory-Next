@@ -539,7 +539,12 @@ function consolidateUnsafe(db, cfg: any = {}, { nowSec, limit, logger, dryRun = 
     const edgeKey = `${sourceKey}|${relationType}|${targetKey}|${a.id}`;
     let exists = true;
     try {
-      exists = Boolean(db.prepare('SELECT id FROM graph_edges WHERE edge_key = ?').get(edgeKey));
+      // 整合是幂等操作：同一对事实节点、同一关系跨记忆也只留一条边。
+      exists = Boolean(db.prepare(`SELECT ge.id FROM graph_edges ge
+        JOIN graph_nodes gs ON gs.id = ge.source_node_id
+        JOIN graph_nodes gt ON gt.id = ge.target_node_id
+        WHERE (ge.edge_key = ? OR (gs.node_key = ? AND gt.node_key = ? AND ge.relation_type = ?))
+        LIMIT 1`).get(edgeKey, sourceKey, targetKey, relationType));
     } catch {
       exists = false;
     }

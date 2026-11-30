@@ -512,6 +512,10 @@ test('consolidate：矛盾检测让旧记忆 superseded 并留 superseded_by，�
   const metadata = JSON.parse(edges[0].metadata);
   assert.equal(metadata.kind, 'consolidate');
   assert.ok(typeof metadata.entity === 'string' && metadata.entity.length > 0);
+  // 模拟历史库里同一语义边属于另一条记忆：重复整理也不能再补一条。
+  db.prepare("UPDATE graph_edges SET edge_key = 'legacy:other-memory', source_memory_id = ? WHERE relation_type = 'same_entity'").run(wangB);
+  const repeated = consolidateModule.consolidate(db, {});
+  assert.equal(repeated.edgesAdded, 0, '相同事实节点与关系不得跨记忆重复加边');
   close();
 });
 
