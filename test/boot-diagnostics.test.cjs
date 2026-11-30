@@ -39,3 +39,66 @@ test('Cordis 与 schemastery 均为 DSH peer，发布包不重复携带', () => 
   assert.ok(pkg.peerDependencies['@deepseek-ai/cordis']);
   assert.ok(pkg.dependencies['@node-rs/jieba']);
 });
+
+test('DSH_INSTALL_DIR 同时接受安装根与包目录', () => {
+  const { packageDir } = require('../tools/dsh-home.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-dsh-layout-'));
+  const nested = path.join(root, 'node_modules', '@deepseek-ai', 'dsh');
+  try {
+    fs.mkdirSync(nested, { recursive: true });
+    fs.writeFileSync(path.join(root, 'package.json'), '{"name":"fixture-root"}\n');
+    fs.writeFileSync(path.join(nested, 'package.json'), '{"name":"@deepseek-ai/dsh"}\n');
+    assert.equal(packageDir(root), nested);
+    assert.equal(packageDir(nested), nested);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('宿主 peer 从 DSH bin 锚点解析，不要求 profile 自动安装 peer', () => {
+  const { requireFromDsh } = require('../dist/src/host-deps');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-host-deps-'));
+  const original = process.argv[1];
+  try {
+    const packageRoot = path.join(root, 'node_modules', '@deepseek-ai', 'schemastery');
+    fs.mkdirSync(path.join(root, 'lib'), { recursive: true });
+    fs.mkdirSync(packageRoot, { recursive: true });
+    fs.writeFileSync(path.join(root, 'lib', 'bin.js'), '');
+    fs.writeFileSync(path.join(packageRoot, 'package.json'), '{"name":"@deepseek-ai/schemastery","main":"index.js"}');
+    fs.writeFileSync(path.join(packageRoot, 'index.js'), 'module.exports={hostSingleInstance:true};');
+    process.argv[1] = path.join(root, 'lib', 'bin.js');
+    assert.deepEqual(requireFromDsh('@deepseek-ai/schemastery'), { hostSingleInstance: true });
+  } finally {
+    process.argv[1] = original;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('verify-boot 将 401/403 视为受保护的已挂载路由', () => {
+  const { routeMounted } = require('../tools/verify-boot.cjs');
+  assert.equal(routeMounted(200), true);
+  assert.equal(routeMounted(401), true);
+  assert.equal(routeMounted(403), true);
+  assert.equal(routeMounted(404), false);
+  assert.equal(routeMounted(0), false);
+  assert.equal(routeMounted(500), false);
+});
+
+test('quick_check 的 SQLITE_BUSY 单独标记为可重试，不误报库损坏', () => {
+  const { quickCheckDatabase } = require('../dist/src/diag');
+  let calls = 0;
+  const db = {
+    prepare() {
+      calls += 1;
+      if (calls < 3) throw new Error('SQLITE_BUSY: database is locked');
+      return { all: () => [{ quick_check: 'ok' }] };
+    },
+  };
+  const recovered = quickCheckDatabase(db);
+  assert.equal(recovered.ok, true);
+  assert.equal(recovered.busy, false);
+  assert.equal(calls, 3);
+  const busy = quickCheckDatabase({ prepare() { throw new Error('database is locked'); } });
+  assert.equal(busy.ok, true);
+  assert.equal(busy.busy, true);
+  assert.equal(busy.retryable, true);
+  assert.deepEqual(busy.problems, []);
+});

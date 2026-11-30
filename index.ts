@@ -22,7 +22,8 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const z = require('@deepseek-ai/schemastery');
+const { requireFromDsh } = require('./src/host-deps');
+const z = requireFromDsh('@deepseek-ai/schemastery');
 const { resolveConfig } = require('./src/config');
 const dbmod = require('./src/db');
 const {

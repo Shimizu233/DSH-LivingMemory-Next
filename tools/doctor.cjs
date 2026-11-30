@@ -75,6 +75,15 @@ async function main() {
     console.log(`${m.padEnd(13)} ${stat}`);
   }
 
+  section('宿主 peer 解析');
+  try {
+    require('../dist/src/host-deps').requireFromDsh('@deepseek-ai/schemastery');
+    console.log('schemastery  OK（复用 DSH 单实例，不要求 auto-install-peers）');
+  } catch (e) {
+    console.log('schemastery  FAIL', e.message);
+    process.exitCode = 1;
+  }
+
   section('DSH 残留锁（检查已退出进程留下的 .lock 文件）');
   try {
     const dshHome = path.join(os.homedir(), '.dsh');

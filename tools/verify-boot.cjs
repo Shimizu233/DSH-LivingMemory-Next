@@ -84,6 +84,11 @@ function httpStatus(port, urlPath) {
   });
 }
 
+/** 200 = 可直接读取；401/403 = 路由已挂载但受宿主鉴权保护。 */
+function routeMounted(status) {
+  return status === 200 || status === 401 || status === 403;
+}
+
 async function main() {
   // 1) 静态检查
   const plugin = require('../dist/index.js');
@@ -149,15 +154,15 @@ async function main() {
     await new Promise((r) => setTimeout(r, 800));
     if (err.includes('did not activate') || err.includes('startup failed')) break;
     status = await httpStatus(PORT, '/livingmemory/api/stats');
-    if (status === 200) { activatedAt = Date.now() - started; break; }
+    if (routeMounted(status)) { activatedAt = Date.now() - started; break; }
   }
 
   // 5) 端点判定
   const port = PORT;
   const home = await httpStatus(port, '/livingmemory/');
   log(`激活判定: api/stats=${status} 首页=${home} 用时≈${(activatedAt / 1000).toFixed(1)}s`);
-  if (status !== 200) {
-    fail(`插件未激活（api/stats=${status}；404/0 都算没激活）`);
+  if (!routeMounted(status)) {
+    fail(`插件未激活（api/stats=${status}；404/0 才算未激活；401/403 表示已挂载但受保护）`);
     if (err.trim()) {
       console.error('----- dsh stderr -----');
       console.error(err.split('\n').slice(-60).join('\n'));
@@ -182,6 +187,7 @@ async function main() {
       else log(`激活耗时 ${rec.applyMs}ms（正常）`);
     } catch { /* 忽略解析失败 */ }
   }
+  if (status === 401 || status === 403) log(`HTTP ${status}：看板路由已挂载，当前请求受宿主鉴权保护（不判为未激活）`);
 
   // 7) 软判据：DB 文件被碰过（只提示，不判失败——WAL 复用已有 -shm 时 mtime 可能不变）
   const touched = after.shm > before.shm || after.wal > before.wal || after.main > before.main;
@@ -201,4 +207,4 @@ async function main() {
 
 if (require.main === module) main().catch((e) => { console.error('[verify] 异常:', e); process.exitCode = 1; });
 
-module.exports = { dshBin };
+module.exports = { dshBin, routeMounted };

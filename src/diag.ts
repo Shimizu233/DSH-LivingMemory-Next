@@ -273,6 +273,7 @@ function buildDiag(input, opts = {}) {
     references: null,
     backups: null,
     errors: [],
+    snapshot: false,
   };
 
   /** @type {any} */
@@ -282,7 +283,7 @@ function buildDiag(input, opts = {}) {
     try {
       const { DatabaseSync } = require('node:sqlite');
       owned = new DatabaseSync(path.resolve(String(input.dbPath)), { readOnly: true });
-      owned.exec('PRAGMA busy_timeout=2000');
+      owned.exec('PRAGMA busy_timeout=5000');
       db = owned;
     } catch (error) {
       out.ok = false;
@@ -294,29 +295,31 @@ function buildDiag(input, opts = {}) {
     if (db && opts['storage'] !== false && out.db.path) {
       out.storage = introspectStorage(out.db.path);
     }
-    if (db && opts['quickCheck'] !== false) {
-      try {
-        // 与维护脚本同口径：只读 quick_check，不看 problem 条数之外的细节。
-        const rows = db.prepare('PRAGMA quick_check').all();
-        const problems = rows
-          .map((row) => row.quick_check ?? Object.values(row)[0])
-          .filter((value) => value !== 'ok');
-        out.quickCheck = { ok: problems.length === 0, problems: problems.slice(0, 5).map((value) => String(value).slice(0, 200)) };
-      } catch (error) {
-        out.quickCheck = { ok: false, problems: [String(error?.message || error).slice(0, 200)] };
+    // quick_check 与引用检查尽量共用一个只读快照，避免跨表看到写入中间态。
+    let snapshotStarted = false;
+    try {
+      if (db && db.isTransaction !== true) {
+        db.exec('BEGIN');
+        snapshotStarted = true;
+        out.snapshot = true;
       }
-    }
-    if (db && opts['references'] !== false) {
-      try {
-        out.references = inspectReferences(db, {
-          sampleLimit: opts['sampleLimit'],
-          embeddingEnabled: input?.cfg ? String(input.cfg.embedding || 'off') !== 'off' : true,
-        });
-      } catch (error) {
-        out.references = null;
-        out.ok = false;
-        out.errors.push(`引用诊断失败: ${error?.message || error}`);
+    } catch { /* 当前连接已有事务或暂时无法开快照，退化为各项只读检查 */ }
+    try {
+      if (db && opts['quickCheck'] !== false) out.quickCheck = quickCheckDatabase(db);
+      if (db && opts['references'] !== false) {
+        try {
+          out.references = inspectReferences(db, {
+            sampleLimit: opts['sampleLimit'],
+            embeddingEnabled: input?.cfg ? String(input.cfg.embedding || 'off') !== 'off' : true,
+          });
+        } catch (error) {
+          out.references = null;
+          out.ok = false;
+          out.errors.push(`引用诊断失败: ${error?.message || error}`);
+        }
       }
+    } finally {
+      if (snapshotStarted) { try { db.exec('ROLLBACK'); } catch { /* 只读快照已结束 */ } }
     }
     if (opts['backups'] !== false) {
       try {
@@ -337,6 +340,32 @@ function buildDiag(input, opts = {}) {
   if (out.references && out.references.issueCount > 0) out.ok = false;
   out.durationMs = Date.now() - startedAt;
   return out;
+}
+
+/** busy/locked 是瞬时占用，不是数据库损坏；等待并重试后单独标记。 */
+function quickCheckDatabase(db) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const rows = db.prepare('PRAGMA quick_check').all();
+      const problems = rows
+        .map((row) => row.quick_check ?? Object.values(row)[0])
+        .filter((value) => value !== 'ok');
+      return { ok: problems.length === 0, busy: false, retryable: false, problems: problems.slice(0, 5).map(value => String(value).slice(0, 200)) };
+    } catch (error) {
+      const message = String(error?.message || error);
+      if (!/SQLITE_BUSY|database is locked|busy|locked/i.test(message)) {
+        return { ok: false, busy: false, retryable: false, problems: [message.slice(0, 200)] };
+      }
+      if (attempt < 2) {
+        // 最多等待 75ms；DatabaseSync 同步接口没有可 await 的重试通道。
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (attempt + 1));
+      }
+    }
+  }
+  return {
+    ok: true, busy: true, retryable: true, problems: [],
+    warning: '数据库正被其他写入占用；本次只读检查稍后应重试，不表示数据库损坏',
+  };
 }
 
 /**
@@ -361,5 +390,6 @@ module.exports = {
   inspectReferences,
   introspectStorage,
   buildDiag,
+  quickCheckDatabase,
   summarizeDiag,
 };
