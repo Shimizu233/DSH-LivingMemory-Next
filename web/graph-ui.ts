@@ -257,15 +257,6 @@
     if (state.payload) { renderScene(); renderLegend(state.payload); }
   }
 
-  /* 临时实例的只读诊断入口，不暴露任何密钥或修改能力。 */
-  window.lmGraphDebug = function() {
-    const snapshot = state.graph3D?.debugSnapshot?.() || { mode: state.viewMode, ready: state.isGraphReady };
-    if (new URLSearchParams(location.search).has('debug')) {
-      setCanvasMessage('3D 诊断: ' + JSON.stringify(snapshot), false);
-    }
-    return snapshot;
-  };
-
   window.lmSetGraphActive = function(active: any) {
     state.pageActive = active;
     if (window.Graph2D) window.Graph2D.setActive(active && state.viewMode === "2d");

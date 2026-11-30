@@ -193,6 +193,19 @@ export function prepareGraph(this: any, snapshot: GraphSnapshot): PreparedGraph 
   }));
   const nodeIndex = new Map(nodes.map((node: any, index: any) => [node.id, index] as [number, number]));
 
+  /* DSH 的图快照本身不带 community；2D 已经在 GraphTopology 里做过确定性
+     社区划分。3D 必须复用同一结果，否则 undefined 社区会把旋转矩阵写成 NaN。 */
+  const hasMissingCommunity = nodes.some((node: any) => !Number.isInteger(node.community) || node.community < 0);
+  if (hasMissingCommunity) {
+    const topology = (globalThis as any).GraphTopology?.buildTopologySeed?.(nodes, snapshot.edges);
+    for (const node of nodes) {
+      const current = Number(node.community);
+      if (Number.isInteger(current) && current >= 0) continue;
+      const assigned = Number(topology?.assignment?.[node.id]);
+      node.community = Number.isInteger(assigned) && assigned >= 0 ? assigned : 0;
+    }
+  }
+
   /* 同一条 (source, target, relation_type) 去重后累加权重。 */
   const links: LayoutLink[] = [], linkIndex = new Map<string, number>();
   const adjacency: number[][] = nodes.map((): number[] => []);

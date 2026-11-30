@@ -527,6 +527,9 @@ export default class Graph3D {
     this._updateRelations();
     this._layoutMs = data.layoutMs;
     this._fitScene();
+    /* Worker 首帧直接落地：后台标签页的 rAF 可能被节流，不能让用户
+       必须先点一次“重置视角”才能看到已经完成的布局。 */
+    this.renderer.render(this.scene, this.camera);
     /* 确保首次布局后镜头一定落在有限坐标上；异常数据不再把画面清空。 */
     if (![this.camera.position.x, this.camera.position.y, this.camera.position.z].every(Number.isFinite)) {
       this.camera.position.set(0, 0, Math.max(240, this._overviewDistance || 600));
@@ -585,14 +588,14 @@ export default class Graph3D {
         varying vec3 vColor; varying float vAlpha; varying float vStar; varying float vCore; varying float vPulsar; varying float vEmission; varying float vRing; varying vec2 vBeam;
         void main(){vec4 p=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*p;
         float linked=step(.5,aEmphasis);float chosen=step(1.5,aEmphasis);float hovered=1.-step(.5,abs(aIndex-hover));
-        gl_PointSize=clamp(aSize*14.*dpr,4.,90.*dpr);
+        gl_PointSize=clamp(aSize*10.*pow(abs(viewDistance/p.z),.6)*(1.+chosen*.55+hovered*.2+aPulsar*.55)*dpr,2.,90.*dpr);
         vColor=mix(color,vec3(1.,.8,.48),max(chosen,hovered*.5));
         vStar=aStar*(.85+.15*sin(pulseTime*.5+aIndex));vPulsar=aPulsar;
         vCore=mix(aStar<.01?1.:aStar>.9?.85:.55,1.,max(chosen,hovered));
         vEmission=aPulsar*pow(.5+.5*sin(pulseTime*1.3+aIndex*2.399963),5.);
         vBeam=vec2(cos(pulseTime*.6+aIndex),sin(pulseTime*.6+aIndex));
         vRing=.18+fract(pulseTime*.23+aIndex*.37)*.75;
-        vAlpha=max(hovered,mix(1.,mix(.09,1.,linked),focus));}`,
+        vAlpha=max(hovered,mix(1.,mix(.09,1.,linked),focus))*(1.-smoothstep(1.4,4.6,-p.z/viewDistance));}`,
       /* 核心高斯 + 外辉光 + 星光晕 + 十字星芒 + 脉冲星信标（扫过的光锥 + 扩散环）。 */
       fragmentShader: `varying vec3 vColor; varying float vAlpha; varying float vStar; varying float vCore; varying float vPulsar; varying float vEmission; varying float vRing; varying vec2 vBeam;
         void main(){vec2 point=gl_PointCoord-.5;float r=length(point)*2.;
@@ -608,9 +611,7 @@ export default class Graph3D {
         #include <colorspace_fragment>
         }`,
     });
-    // 先用稳定的点材质保证节点可见，复杂发光效果在后续材质层叠加。
-    const visibleMaterial = new THREE.PointsMaterial({ color: '#d9d1bd', size: 5, sizeAttenuation: false, transparent: false, opacity: 1, depthWrite: false });
-    this.points = new THREE.Points(geometry, visibleMaterial);
+    this.points = new THREE.Points(geometry, material);
     this.graphGroup.add(this.points);
 
     /* 关系线：索引决定绘制顺序（概览段在前），drawRange 切“概览 / 全部”。 */
@@ -1275,26 +1276,6 @@ export default class Graph3D {
   /* ================================================================
      生命周期
      ================================================================ */
-  /** 调试读数：只读，供临时实例验收实际 3D 状态。 */
-  debugSnapshot(): Record<string, any> {
-    return {
-      active: this._active,
-      ready: this._ready,
-      nodes: this.graph?.nodes.length || 0,
-      links: this.graph?.links.length || 0,
-      graphChildren: this.graphGroup?.children.length || 0,
-      sceneChildren: this.scene?.children.length || 0,
-      camera: this.camera ? { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z, near: this.camera.near, far: this.camera.far } : null,
-      positions: this.positions?.array ? { length: this.positions.array.length, finite: Array.from(this.positions.array).filter(Number.isFinite).length, sample: Array.from(this.positions.array.slice(0, 12)) } : null,
-      bounds: this.points?.geometry?.boundingSphere ? { center: this.points.geometry.boundingSphere.center.toArray(), radius: this.points.geometry.boundingSphere.radius } : null,
-      width: this.width,
-      height: this.height,
-      uniforms: Object.fromEntries(Object.entries(this.uniforms || {}).map(([key, value]: [string, any]) => [key, value?.value])),
-      canvas: this.canvas ? { width: this.canvas.width, height: this.canvas.height } : null,
-      labels: this._labels?.length || 0,
-    };
-  }
-
   setActive(active: boolean): void {
     this._active = active;
     this.controls.enabled = active;
@@ -1321,6 +1302,9 @@ export default class Graph3D {
         this.controls.update();
       }
     }
+    /* setSize 会清空 canvas。后台标签页没有后续 rAF，必须保留一帧，
+       否则首次加载或嵌入预览会只剩背景，直到用户手动重置视角。 */
+    this.renderer.render(this.scene, this.camera);
     this._schedule();
   }
 

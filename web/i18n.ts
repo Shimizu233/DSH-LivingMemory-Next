@@ -335,6 +335,7 @@
 
     /* ---- Graph Legend ---- */
     "graph.legendEmpty":  { zh: "暂无图谱连接", en: "No graph connections", ru: "Нет соединений в графе" },
+    "graph.visibleNodes": { zh: "当前显示 {0} / {1} 个节点", en: "Showing {0} of {1} nodes", ru: "Показано {0} из {1} узлов" },
     "graph.nodeMeta":     { zh: "{0} 条记忆 · {1} 条连接", en: "{0} memories · {1} links", ru: "{0} памятей · {1} связей" },
 
     /* ---- Graph Panels Content ---- */
@@ -630,6 +631,7 @@
     "graph.fullGraphConfirm": "全量グラフには多数のノードが含まれる場合があり、読み込みに時間がかかり、サーバー側で切り詰められる可能性があります。続行しますか？",
     "graph.layouting": "グラフレイアウトを生成中...",
     "graph.legendEmpty": "グラフ接続なし",
+    "graph.visibleNodes": "{1} ノード中 {0} を表示中",
     "graph.nodeList": "ノード一覧",
     "graph.nodeListEmpty": "現在の表示にノードがありません",
     "graph.nodeListTitle": "グラフのノード一覧",
