@@ -255,7 +255,7 @@ export default class Graph3D {
     this.worker = new Worker(this._workerUrl);
     this.worker.onmessage = ({ data }: MessageEvent<LayoutMessage>) => this._onLayout(data);
     this.worker.onerror = (event: ErrorEvent) => {
-      const message = event.message || '3D Worker 加载失败';
+      const message = event.error?.stack || event.message || '3D Worker 加载失败';
       this.callbacks.onError?.(message);
       console.error('[livingmemory] 3D Worker error', event);
     };
@@ -435,7 +435,14 @@ export default class Graph3D {
     this._relationCommunity = -1;
     this._communityRanges = null;
 
-    this.graph = prepareGraph(payload.snapshot);
+    try {
+      this.graph = prepareGraph(payload.snapshot);
+    } catch (error: any) {
+      const message = error?.stack || error?.message || '3D 数据准备失败';
+      this.callbacks.onError?.(message);
+      console.error('[livingmemory] 3D prepareGraph failed', error);
+      return;
+    }
     /* 选中项在新图里不存在就清掉（否则会停在一个幽灵节点上）。 */
     if (this.selection?.type === "node" && !this.graph.nodeIndex.has(this.selection.id)) this.selection = null;
 
@@ -452,12 +459,18 @@ export default class Graph3D {
       this._onLayoutDone?.();
       return;
     }
-    this.worker!.postMessage({
-      generation: this._generation,
-      nodes: this.graph.nodes.map(({ id, type, size, weight, community, atomType }: any) => ({ id, type, size, weight, community, atomType })),
-      links: this.graph.links,
-      adjacency: this.graph.adjacency,
-    });
+    try {
+      this.worker!.postMessage({
+        generation: this._generation,
+        nodes: this.graph.nodes.map(({ id, type, size, weight, community, atomType }: any) => ({ id, type, size, weight, community, atomType })),
+        links: this.graph.links,
+        adjacency: this.graph.adjacency,
+      });
+    } catch (error: any) {
+      const message = error?.stack || error?.message || '3D Worker 消息发送失败';
+      this.callbacks.onError?.(message);
+      console.error('[livingmemory] 3D Worker postMessage failed', error);
+    }
   }
 
   /** Worker 回包：接管位置、重建引力、构建尘埃与弧线、最后适配视角。 */

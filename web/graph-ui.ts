@@ -240,7 +240,7 @@
         dom.viewMode.value = state.viewMode;
         state.graph3D = null;
         dom.view3D.hidden = true;
-        setCanvasMessage(error.message || window.t("graph.renderFail"), false);
+        setCanvasMessage(error.stack || error.message || window.t("graph.renderFail"), false);
         return;
       }
     }

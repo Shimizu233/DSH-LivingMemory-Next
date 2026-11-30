@@ -292,6 +292,9 @@ export function buildMemoryHierarchy(this: any, graph: PreparedGraph, communityI
      ⑤ 用 d3-force-3d 只做微调（强锚定 x/y/z，不让它把旋臂揉散）
    ---------------------------------------------------------------- */
 export function createSimulation(this: any, graph: PreparedGraph): SimulationResult {
+  /* d3-force-3d 会原地改写 links 的 source/target；保留索引副本供关系线使用。 */
+  const links = graph.links.map((link: any) => ({ ...link, source: Number(link.source), target: Number(link.target) }));
+  graph = { ...graph, links };
   /* ── ① 社区分组与中心排布 ─────────────────────────────── */
   const groups = new Map<number, CommunityGroup>();
   graph.nodes.forEach((node: any, index: any) => {
@@ -493,7 +496,6 @@ export function createSimulation(this: any, graph: PreparedGraph): SimulationRes
   /* ── ⑤ 微调仿真 ───────────────────────────────────────── */
   /* 力全部调得很轻：锚定强度 0.55 远大于斥力，结果就是 home 附近的一次轻微松弛。
      节点越多迭代越少（150 → 60），大图不至于卡住 Worker。 */
-  const links = graph.links.map((link: any) => ({ ...link }));
   const iterations = Math.max(60, 150 - Math.floor(nodes.length / 30));
   const simulation = forceSimulation(nodes as any, 3).stop()
     .alphaDecay(1 - Math.pow(0.001, 1 / iterations))
@@ -503,7 +505,11 @@ export function createSimulation(this: any, graph: PreparedGraph): SimulationRes
       .strength((link: any) => {
         /* 同一社区内：权重越高越紧，但按度数稀释（度数高说明本来就连得多）。
            跨社区只留一丝引力，防止两团被拉到一起。 */
-        const degree = Math.min(graph.adjacency[link.source.index].length, graph.adjacency[link.target.index].length);
+        const sourceIndex = Number(link.source?.index ?? link.source);
+        const targetIndex = Number(link.target?.index ?? link.target);
+        const sourceDegree = graph.adjacency[sourceIndex]?.length || 0;
+        const targetDegree = graph.adjacency[targetIndex]?.length || 0;
+        const degree = Math.max(1, Math.min(sourceDegree, targetDegree));
         return link.source.community === link.target.community ? Math.min(0.035, 0.025 * Math.sqrt(link.weight) / degree)
           : 0.0002 * Math.min(1, link.weight);
       }))
@@ -533,12 +539,16 @@ export function communityRelations(this: any, graph: PreparedGraph, nodes: SimNo
   for (const node of nodes) sizes[node.community]++;
   const budgets = Uint8Array.from(sizes, (size: any) => Math.min(120, Math.max(12, Math.floor(Math.sqrt(size) * 5))));
   /* 树边（父子关系线）优先：它们是记忆结构的骨架，比普通边更该出现在概览里。 */
-  const tree = (link: LayoutLink) => parents[link.source] === link.target || parents[link.target] === link.source;
+  const sourceIndex = (link: LayoutLink): number => Number((link.source as any)?.index ?? link.source);
+  const targetIndex = (link: LayoutLink): number => Number((link.target as any)?.index ?? link.target);
+  const tree = (link: LayoutLink) => parents[sourceIndex(link)] === targetIndex(link) || parents[targetIndex(link)] === sourceIndex(link);
   const ranked = graph.links.map((_: any, index: any) => index).sort((a: any, b: any) =>
     Number(tree(graph.links[b])) - Number(tree(graph.links[a])) || graph.links[b].weight - graph.links[a].weight || a - b);
   for (const index of ranked) {
     const link = graph.links[index];
-    const source = nodes[link.source].community, target = nodes[link.target].community;
+    const sourceId = sourceIndex(link), targetId = targetIndex(link);
+    const source = nodes[sourceId]?.community, target = nodes[targetId]?.community;
+    if (source === undefined || target === undefined) continue;
     if (source === target && link.source !== link.target && link.weight > 0 &&
         local[source].length < budgets[source] && degree[link.source] < 4 && degree[link.target] < 4) {
       local[source].push(index);
@@ -552,8 +562,8 @@ export function communityRelations(this: any, graph: PreparedGraph, nodes: SimNo
   const indices = new Uint32Array(graph.links.length * 2);
   overview.concat(remaining).forEach((index: any, position: any) => {
     const link = graph.links[index];
-    indices[position * 2] = link.source;
-    indices[position * 2 + 1] = link.target;
+    indices[position * 2] = sourceIndex(link);
+    indices[position * 2 + 1] = targetIndex(link);
   });
   return { indices, overviewCount: overview.length, ranges };
 }

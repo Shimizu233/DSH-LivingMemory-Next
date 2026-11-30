@@ -802,6 +802,15 @@ test('看板初始化不依赖可选外观控件，缺件不会阻断其它页�
   assert.match(app, /appearance init failed/);
 });
 
+test('3D Worker 兼容 d3-force-3d 改写的对象端点', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'web', 'graph-3d-core.ts'), 'utf8');
+  assert.match(source, /sourceIndex\(link\)/);
+  assert.match(source, /targetIndex\(link\)/);
+  assert.match(source, /nodes\[sourceId\]\?\.community/);
+  assert.match(source, /indices\[position \* 2\] = sourceIndex\(link\)/);
+  assert.match(source, /graph\.adjacency\[sourceIndex\]\?\.length/);
+});
+
 // ════════════════════════════════════════════════════════════
 // 第二轮：resummarize 真实现 + 图谱 PPR 排序
 //   两个能力都通过 deps 注入假实现来离线验证（不依赖引擎模块是否已落地）

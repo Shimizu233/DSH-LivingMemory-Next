@@ -48,6 +48,17 @@ workerScope.onmessage = ({ data }: any) => {
   const started = performance.now();
 
   const request = data as unknown as Parameters<typeof createSimulation>[0];
+  if (!Array.isArray(request.nodes) || !Array.isArray(request.links) || !Array.isArray(request.adjacency)) {
+    throw new Error('3D Worker 输入缺少 nodes/links/adjacency');
+  }
+  for (const [index, link] of request.links.entries()) {
+    if (!link || link.source == null || link.target == null || !Number.isFinite(Number(link.source)) || !Number.isFinite(Number(link.target))) {
+      throw new Error(`3D Worker 第 ${index} 条边缺少有效 source/target`);
+    }
+  }
+  if (request.adjacency.length !== request.nodes.length) {
+    throw new Error(`3D Worker adjacency 数量 ${request.adjacency.length} 与节点数量 ${request.nodes.length} 不一致`);
+  }
   const { simulation, nodes, iterations, communities, communityLinks, hierarchy, frames } = createSimulation(request);
   const { parents, order } = hierarchy;
   const { indices, overviewCount, ranges } = communityRelations(request, nodes, communities.length, parents);
@@ -93,12 +104,12 @@ workerScope.onmessage = ({ data }: any) => {
       bundlePairs.buffer, bundleWeights.buffer,
     ]);
     } catch (error: any) {
-      workerScope.postMessage({ generation: data?.generation, layoutError: String(error?.message || error), stack: String(error?.stack || '') });
+      workerScope.postMessage({ generation: data?.generation, layoutError: String(error?.stack || error?.message || error) });
     }
   }
 
   step();
   } catch (error: any) {
-    workerScope.postMessage({ generation: data?.generation, layoutError: String(error?.message || error), stack: String(error?.stack || '') });
+    workerScope.postMessage({ generation: data?.generation, layoutError: String(error?.stack || error?.message || error) });
   }
 };
