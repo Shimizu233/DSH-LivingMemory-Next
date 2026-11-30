@@ -9,23 +9,44 @@ import {
   esc,
   statusPill,
   statusLabel,
-  typeLabel,
   nodeBadge,
   metaItem,
   originLabel,
   confirmDiscardChanges
 } from "./utils.js";
+import type { ApiClient } from "./api-client.js";
+
+/** 确认对话框的可选参数。 */
+interface ConfirmDialogOptions {
+  destructive?: boolean;
+  confirmLabel?: string;
+}
 
 // Cached details use the UI's 0-10 scale; converting a low display score again
 // would turn 1/10 into 10/10 during rendering or an otherwise unchanged save.
-function detailImportance(detail) {
+function detailImportance(detail: MemoryDetail): number {
   if (detail.importance_scale !== "display") return normalizeImportance(detail.importance);
   const value = Number(detail.importance);
   return Number.isFinite(value) ? Math.min(10, Math.max(0, value)) : 5;
 }
 
 export class PeekPanel {
-  constructor(state, apiClient) {
+  /*
+   * 字段一律写成 declare：只声明类型，不在运行时生成 class 字段。
+   * 理由见 api-client.ts 中 ApiClient 的注释。
+   */
+  declare state: DashboardState;
+  declare api: ApiClient;
+  declare _confirmResolve: ((value: boolean) => void) | null;
+  declare _batchEditResolve: ((value: BatchEditPayload | null) => void) | null;
+  declare _detailGeneration: number;
+  declare _prevPeekContent: string | null;
+  declare _saving: boolean;
+  declare _editSnapshot: string;
+  declare _opening: boolean;
+  declare _busy: boolean;
+
+  constructor(state: DashboardState, apiClient: ApiClient) {
     this.state = state;
     this.api = apiClient;
     this._confirmResolve = null;
@@ -36,10 +57,10 @@ export class PeekPanel {
 
   /**
    * 打开侧边面板
-   * @param {boolean} isWide - 是否使用宽模式
-   * @param {boolean} withOverlay - 是否加遮罩。图谱页连续对比节点时为 false
+   * @param isWide - 是否使用宽模式
+   * @param withOverlay - 是否加遮罩。图谱页连续对比节点时为 false
    */
-  open(isWide = false, withOverlay = true) {
+  open(isWide = false, withOverlay = true): void {
     const panel = document.getElementById("peek-panel");
     panel.removeAttribute("inert");
     panel.setAttribute("aria-hidden", "false");
@@ -57,7 +78,7 @@ export class PeekPanel {
   /**
    * 关闭侧边面板
    */
-  close() {
+  close(): void {
     // 如果有确认对话框待处理，先取消
     if (this._confirmResolve) {
       this._closeConfirmDialog(false);
@@ -79,13 +100,13 @@ export class PeekPanel {
     this._detailGeneration++;
   }
 
-  hasUnsavedChanges() {
+  hasUnsavedChanges(): boolean {
     if (!this.state.isEditing) return false;
-    const values = Array.from(document.querySelectorAll("#peek-body input, #peek-body textarea, #peek-body select"), input => input.value);
+    const values = Array.from(document.querySelectorAll("#peek-body input, #peek-body textarea, #peek-body select"), input => (input as HTMLInputElement).value);
     return JSON.stringify(values) !== this._editSnapshot;
   }
 
-  async canDiscard() {
+  async canDiscard(): Promise<boolean> {
     if (this._saving) {
       this.showToast(window.t("flow.waitForSave"));
       return false;
@@ -93,7 +114,7 @@ export class PeekPanel {
     return !this.hasUnsavedChanges() || await confirmDiscardChanges();
   }
 
-  async requestClose() {
+  async requestClose(): Promise<boolean> {
     const generation = ++this._detailGeneration;
     if (!await this.canDiscard() || generation !== this._detailGeneration) return false;
     this.close();
@@ -103,9 +124,9 @@ export class PeekPanel {
   /**
    * Escape 键的分层处理：批量编辑对话框 > 确认对话框 > 编辑态 > 面板本身。
    * 编辑态直接关闭会静默丢弃未保存的修改，先回退到详情视图。
-   * @returns {boolean} 是否消费了该事件
+   * @returns 是否消费了该事件
    */
-  async handleEscape() {
+  async handleEscape(): Promise<boolean> {
     if (this._batchEditResolve) {
       this._closeBatchEditDialog(null);
       return true;
@@ -119,7 +140,7 @@ export class PeekPanel {
     if (this.state.isEditing) {
       if (!await this.canDiscard()) return true;
       if (this.state._detailCache) {
-        this.renderDetailView(this.state._detailCache);
+        this.renderDetailView(this.state._detailCache as MemoryDetail);
       } else {
         this.close();
       }
@@ -131,9 +152,9 @@ export class PeekPanel {
 
   /**
    * 渲染记忆详情
-   * @param {Object} memory - 记忆对象
+   * @param memory - 记忆对象
    */
-  async renderMemory(memory) {
+  async renderMemory(memory: MemoryRecord): Promise<void> {
     if (this._confirmResolve || this._batchEditResolve) return;
     // Invalidate both outstanding fetches and earlier discard decisions.
     const generation = ++this._detailGeneration;
@@ -146,7 +167,7 @@ export class PeekPanel {
     this.state._detailCache = null;
 
     // 从 API 获取完整详情
-    let detail = null;
+    let detail: MemoryDetail | null = null;
     try {
       detail = await this.api.get("memories/detail", { memory_id: memoryId });
       if (generation !== this._detailGeneration) return;
@@ -160,7 +181,7 @@ export class PeekPanel {
     if (!detail) {
       const rawMeta = (memory.raw && memory.raw.metadata) || {};
       detail = {
-        memory_id: parseInt(memoryId),
+        memory_id: parseInt(memoryId as string),
         text: memory.summary || memory.content || "",
         summary: memory.summary || "",
         memory_type: memory.memory_type || rawMeta.memory_type || "GENERAL",
@@ -181,7 +202,7 @@ export class PeekPanel {
 
     // GET requests may share the same response object; keep display normalization local.
     detail = { ...detail };
-    if (detail.memory_id != null) detail.memory_id = parseInt(detail.memory_id);
+    if (detail.memory_id != null) detail.memory_id = parseInt(detail.memory_id as string);
     detail.importance = detailImportance(detail);
     detail.importance_scale = "display";
     this.state._detailCache = detail;
@@ -192,9 +213,9 @@ export class PeekPanel {
 
   /**
    * 渲染记忆详情视图
-   * @param {Object} detail - 记忆详情
+   * @param detail - 记忆详情
    */
-  renderDetailView(detail) {
+  renderDetailView(detail: MemoryDetail): void {
     this.state._detailCache = detail;
     this.state._nodeDetailCache = null;
     this.state.isEditing = false;
@@ -336,7 +357,7 @@ export class PeekPanel {
     const delBtn = document.getElementById("peek-delete-btn");
     if (editBtn) editBtn.addEventListener("click", () => this.renderEditView(detail));
     if (resummarizeBtn) resummarizeBtn.addEventListener("click", () => this.resummarizeMemory(id));
-    if (delBtn) delBtn.addEventListener("click", () => this.deleteSingleMemory(parseInt(id)));
+    if (delBtn) delBtn.addEventListener("click", () => this.deleteSingleMemory(parseInt(id as string)));
 
     const focusGraphBtn = document.getElementById("peek-focus-graph-btn");
     if (focusGraphBtn) {
@@ -347,13 +368,13 @@ export class PeekPanel {
     }
 
     // 加载图谱小视图
-    const miniCanvas = document.getElementById("peek-mini-graph");
+    const miniCanvas = document.getElementById("peek-mini-graph") as HTMLCanvasElement | null;
     if (miniCanvas && graphCtx && graphCtx.nodes && graphCtx.nodes.length) {
       this.loadMiniGraph(miniCanvas, graphCtx.nodes, graphCtx.edges);
     }
   }
 
-  async resummarizeMemory(memoryId) {
+  async resummarizeMemory(memoryId: unknown): Promise<void> {
     try {
       const result = await this.api.post(
         "memories/resummarize",
@@ -365,16 +386,16 @@ export class PeekPanel {
         await window.lmRefreshMemories();
       }
       await this.renderMemory({ memory_id: result.new_memory_id });
-    } catch (error) {
+    } catch (error: any) {
       this.showToast(error.message || window.t("detail.resummarizeFailed"), true);
     }
   }
 
   /**
    * 渲染记忆编辑视图
-   * @param {Object} detail - 记忆详情
+   * @param detail - 记忆详情
    */
-  renderEditView(detail) {
+  renderEditView(detail: MemoryDetail): void {
     this.state.isEditing = true;
     this.state._detailCache = detail;
     this.state._nodeDetailCache = null;
@@ -444,7 +465,7 @@ export class PeekPanel {
     peekBody.scrollTop = 0;
 
     // 绑定滑块事件
-    document.getElementById("edit-importance").addEventListener("input", function() {
+    document.getElementById("edit-importance").addEventListener("input", function (this: HTMLInputElement) {
       document.getElementById("importance-value").textContent = parseFloat(this.value).toFixed(1);
     });
 
@@ -455,37 +476,37 @@ export class PeekPanel {
       if (await this.canDiscard()) this.renderDetailView(detail);
     });
     this._editSnapshot = JSON.stringify(Array.from(
-      document.querySelectorAll("#peek-body input, #peek-body textarea, #peek-body select"), input => input.value
+      document.querySelectorAll("#peek-body input, #peek-body textarea, #peek-body select"), input => (input as HTMLInputElement).value
     ));
   }
 
   /**
    * 保存记忆编辑
-   * @param {Object} detail - 原始记忆详情
+   * @param detail - 原始记忆详情
    */
-  async saveEdit(detail) {
+  async saveEdit(detail: MemoryDetail): Promise<void> {
     if (this._saving) return;
     let id = detail.memory_id;
-    const newContent = document.getElementById("edit-content-area").value.trim();
-    const normalizeLines = (value) => Array.from(new Set(
+    const newContent = (document.getElementById("edit-content-area") as HTMLTextAreaElement).value.trim();
+    const normalizeLines = (value: string): string[] => Array.from(new Set(
       String(value || "").split(/\r?\n/).map(item => item.trim()).filter(Boolean)
     ));
-    const sameList = (left, right) => (
+    const sameList = (left: string[], right: string[]): boolean => (
       left.length === right.length && left.every((item, index) => item === right[index])
     );
-    const newTopics = normalizeLines(document.getElementById("edit-topics-area").value);
-    const newKeyFacts = normalizeLines(document.getElementById("edit-key-facts-area").value);
-    const newStatus = document.getElementById("edit-status").value;
-    const newType = document.getElementById("edit-type").value.trim();
-    const newImportance = parseFloat(document.getElementById("edit-importance").value);
-    const reason = document.getElementById("peek-edit-reason").value.trim();
+    const newTopics = normalizeLines((document.getElementById("edit-topics-area") as HTMLTextAreaElement).value);
+    const newKeyFacts = normalizeLines((document.getElementById("edit-key-facts-area") as HTMLTextAreaElement).value);
+    const newStatus = (document.getElementById("edit-status") as HTMLSelectElement).value;
+    const newType = (document.getElementById("edit-type") as HTMLInputElement).value.trim();
+    const newImportance = parseFloat((document.getElementById("edit-importance") as HTMLInputElement).value);
+    const reason = (document.getElementById("peek-edit-reason") as HTMLInputElement).value.trim();
 
-    const saveBtn = document.getElementById("peek-save-btn");
+    const saveBtn = document.getElementById("peek-save-btn") as HTMLButtonElement | null;
     this._saving = true;
     const editBody = document.getElementById("peek-body");
     editBody.inert = true;
     if (saveBtn) saveBtn.disabled = true;
-    const messages = [];
+    const messages: string[] = [];
 
     try {
       if (!newContent) {
@@ -493,8 +514,8 @@ export class PeekPanel {
         return;
       }
 
-      const oldTopics = Array.isArray(detail.topics) ? detail.topics : [];
-      const oldKeyFacts = Array.isArray(detail.key_facts) ? detail.key_facts : [];
+      const oldTopics: string[] = Array.isArray(detail.topics) ? detail.topics : [];
+      const oldKeyFacts: string[] = Array.isArray(detail.key_facts) ? detail.key_facts : [];
       const rebuildRequired = newContent !== getDetailText(detail)
         || !sameList(newTopics, oldTopics)
         || !sameList(newKeyFacts, oldKeyFacts);
@@ -559,7 +580,7 @@ export class PeekPanel {
       if (window.lmRefreshMemories) {
         await window.lmRefreshMemories();
       }
-    } catch (e) {
+    } catch (e: any) {
       this.showToast(e.message || window.t("edit.updateFailed"), true);
     } finally {
       this._saving = false;
@@ -570,9 +591,9 @@ export class PeekPanel {
 
   /**
    * 删除单个记忆
-   * @param {number} id - 记忆 ID
+   * @param id - 记忆 ID
    */
-  async deleteSingleMemory(id) {
+  async deleteSingleMemory(id: number): Promise<void> {
     const confirmed = await this.showConfirmDialog(
       window.t("confirm.deleteTitle"),
       window.t("confirm.deleteMessage", id)
@@ -589,16 +610,16 @@ export class PeekPanel {
       if (window.lmRefreshMemories) {
         await window.lmRefreshMemories();
       }
-    } catch (e) {
+    } catch (e: any) {
       this.showToast(e.message || window.t("memory.deleteFailed"), true);
     }
   }
 
   /**
    * 渲染图节点详情
-   * @param {Object} nodeData - 节点数据
+   * @param nodeData - 节点数据
    */
-  async renderNode(nodeData) {
+  async renderNode(nodeData: GraphNodeInput): Promise<void> {
     if (this._confirmResolve || this._batchEditResolve) return;
     const generation = ++this._detailGeneration;
     if ((this.state.isEditing || this._saving) && !await this.canDiscard()) return;
@@ -613,7 +634,7 @@ export class PeekPanel {
     document.getElementById("peek-badge").innerHTML = nodeBadge(nodeData.type);
     document.getElementById("peek-title").textContent = nodeData.label || window.t("graph.unnamedNode");
 
-    const relatedMemories = Array.isArray(nodeData.memories) ? nodeData.memories : [];
+    const relatedMemories: MemoryRecord[] = Array.isArray(nodeData.memories) ? nodeData.memories : [];
 
     let html = '<div class="peek-section">';
     html += '<div class="peek-meta-grid">';
@@ -635,7 +656,7 @@ export class PeekPanel {
     document.getElementById("peek-body").innerHTML = html;
     document.querySelectorAll("#peek-body .peek-related-item").forEach(button => {
       button.addEventListener("click", () => {
-        const memory = relatedMemories.find(item => String(item.memory_id) === button.dataset.memoryId);
+        const memory = relatedMemories.find(item => String(item.memory_id) === (button as HTMLElement).dataset.memoryId);
         if (memory) this.renderMemory(memory);
       });
     });
@@ -644,11 +665,11 @@ export class PeekPanel {
 
   /**
    * 加载图谱小视图
-   * @param {HTMLCanvasElement} canvas - Canvas 元素
-   * @param {Array} nodes - 节点列表
-   * @param {Array} edges - 边列表
+   * @param canvas - Canvas 元素
+   * @param nodes - 节点列表
+   * @param edges - 边列表
    */
-  loadMiniGraph(canvas, nodes, edges) {
+  loadMiniGraph(canvas: HTMLCanvasElement, nodes: GraphNodeInput[], edges?: GraphEdgeInput[]): void {
     if (!canvas || !nodes || !nodes.length) return;
 
     // 调用全局的图谱绘制函数（如果存在）
@@ -659,11 +680,11 @@ export class PeekPanel {
 
   /**
    * 显示确认对话框
-   * @param {string} title - 标题
-   * @param {string} message - 消息
-   * @returns {Promise<boolean>} 用户是否确认
+   * @param title - 标题
+   * @param message - 消息
+   * @returns 用户是否确认
    */
-  showConfirmDialog(title, message, options = {}) {
+  showConfirmDialog(title: string, message: string, options: ConfirmDialogOptions = {}): Promise<boolean> {
     return new Promise((resolve) => {
       const destructive = options.destructive !== false;
       this._confirmResolve = resolve;
@@ -689,9 +710,9 @@ export class PeekPanel {
 
   /**
    * 关闭确认对话框
-   * @param {boolean} result - 确认结果
+   * @param result - 确认结果
    */
-  _closeConfirmDialog(result) {
+  _closeConfirmDialog(result: boolean): void {
     const peekBody = document.getElementById("peek-body");
 
     // 如果取消，恢复之前的内容
@@ -699,7 +720,7 @@ export class PeekPanel {
       peekBody.innerHTML = this._prevPeekContent;
       // 重新绑定详情视图按钮
       if (this.state._detailCache && !this.state.isEditing) {
-        this.renderDetailView(this.state._detailCache);
+        this.renderDetailView(this.state._detailCache as MemoryDetail);
       }
     }
     this._prevPeekContent = null;
@@ -716,11 +737,10 @@ export class PeekPanel {
    * 复用 peek-body 渲染表单，供 MemoryPage 批量更新
    * importance / status / type 字段。
    *
-   * @param {number} count - 选中记忆数量
-   * @returns {Promise<{field: string, value: any, value_scale: string}|null>}
-   *   用户点击应用时 resolve 编辑参数，取消时 resolve null
+   * @param count - 选中记忆数量
+   * @returns 用户点击应用时 resolve 编辑参数，取消时 resolve null
    */
-  showBatchEditDialog(count) {
+  showBatchEditDialog(count: number): Promise<BatchEditPayload | null> {
     return new Promise((resolve) => {
       this._batchEditResolve = resolve;
       this._prevPeekContent = document.getElementById("peek-body").innerHTML;
@@ -744,7 +764,7 @@ export class PeekPanel {
       document.getElementById("peek-body").innerHTML = html;
       if (window.lmHydrateIcons) window.lmHydrateIcons();
 
-      const fieldSelect = document.getElementById("batch-edit-field");
+      const fieldSelect = document.getElementById("batch-edit-field") as HTMLSelectElement | null;
       if (fieldSelect) {
         fieldSelect.addEventListener("change", () => this._renderBatchEditValueInput(fieldSelect.value));
       }
@@ -759,9 +779,9 @@ export class PeekPanel {
 
   /**
    * 按所选字段渲染对应的值输入控件
-   * @param {string} field - importance | status | type
+   * @param field - importance | status | type
    */
-  _renderBatchEditValueInput(field) {
+  _renderBatchEditValueInput(field: string): void {
     const wrap = document.getElementById("batch-edit-value-wrap");
     if (!wrap) return;
 
@@ -783,9 +803,9 @@ export class PeekPanel {
   /**
    * 收集并校验批量编辑输入，成功则关闭对话框并返回编辑参数
    */
-  _submitBatchEdit() {
-    const fieldSelect = document.getElementById("batch-edit-field");
-    const valueEl = document.getElementById("batch-edit-value");
+  _submitBatchEdit(): void {
+    const fieldSelect = document.getElementById("batch-edit-field") as HTMLSelectElement | null;
+    const valueEl = document.getElementById("batch-edit-value") as HTMLInputElement | HTMLSelectElement | null;
     const field = fieldSelect ? fieldSelect.value : "importance";
     const rawValue = valueEl ? String(valueEl.value).trim() : "";
 
@@ -794,7 +814,7 @@ export class PeekPanel {
       return;
     }
 
-    let value = rawValue;
+    let value: any = rawValue;
     let value_scale = "auto";
     if (field === "importance") {
       const parsed = Number(rawValue);
@@ -811,16 +831,15 @@ export class PeekPanel {
 
   /**
    * 关闭批量编辑对话框并恢复原 peek 内容
-   * @param {{field: string, value: any, value_scale: string}|null} result
    */
-  _closeBatchEditDialog(result) {
+  _closeBatchEditDialog(result: BatchEditPayload | null): void {
     const peekBody = document.getElementById("peek-body");
 
     if (this._prevPeekContent && peekBody) {
       peekBody.innerHTML = this._prevPeekContent;
       // 重新绑定详情视图按钮
       if (this.state._detailCache && !this.state.isEditing) {
-        this.renderDetailView(this.state._detailCache);
+        this.renderDetailView(this.state._detailCache as MemoryDetail);
       }
     }
     this._prevPeekContent = null;
@@ -833,10 +852,10 @@ export class PeekPanel {
 
   /**
    * 显示 Toast 提示
-   * @param {string} message - 提示消息
-   * @param {boolean} isError - 是否为错误
+   * @param message - 提示消息
+   * @param isError - 是否为错误
    */
-  showToast(message, isError = false) {
+  showToast(message: string, isError = false): void {
     if (window.lmShowToast) {
       window.lmShowToast(message, isError);
     }

@@ -4,9 +4,43 @@
  */
 
 import { esc, statusPill, typeLabel, normalizeImportance } from "./utils.js";
+import type { ApiClient } from "./api-client.js";
+import type { PeekPanel } from "./peek-panel.js";
+
+/** 召回接口返回的单条结果。 */
+interface RecallHit {
+  memory_id?: number | string;
+  id?: number | string;
+  content?: string;
+  text?: string;
+  summary?: string;
+  similarity_score?: number;
+  score?: number;
+  score_breakdown?: Record<string, number>;
+  metadata?: Record<string, any>;
+  [key: string]: any;
+}
+
+/** 召回接口的响应体。 */
+interface RecallResponse {
+  results?: RecallHit[];
+  memories?: RecallHit[];
+  elapsed_time_ms?: number;
+  k?: number;
+  session_id_filter?: string;
+  [key: string]: any;
+}
 
 export class RecallPage {
-  constructor(state, apiClient, peekPanel) {
+  /*
+   * 字段一律写成 declare：只声明类型，不在运行时生成 class 字段。
+   * 理由见 api-client.ts 中 ApiClient 的注释。
+   */
+  declare state: DashboardState;
+  declare api: ApiClient;
+  declare peek: PeekPanel;
+
+  constructor(state: DashboardState, apiClient: ApiClient, peekPanel: PeekPanel) {
     this.state = state;
     this.api = apiClient;
     this.peek = peekPanel;
@@ -15,10 +49,10 @@ export class RecallPage {
   /**
    * 初始化召回页面事件监听
    */
-  initEventListeners() {
+  initEventListeners(): void {
     const queryInput = document.getElementById("recall-query");
     const searchBtn = document.getElementById("recall-search-btn");
-    const kSlider = document.getElementById("recall-k");
+    const kSlider = document.getElementById("recall-k") as HTMLInputElement | null;
     const kValue = document.getElementById("recall-k-value");
 
     // k 值滑块
@@ -47,13 +81,13 @@ export class RecallPage {
   /**
    * 执行召回测试
    */
-  async runRecall() {
-    const searchBtn = document.getElementById("recall-search-btn");
+  async runRecall(): Promise<void> {
+    const searchBtn = document.getElementById("recall-search-btn") as HTMLButtonElement | null;
     // 回车触发不经过按钮 disabled 守卫，需显式防并发（慢响应覆盖新结果）
     if (searchBtn && searchBtn.disabled) return;
-    const query = document.getElementById("recall-query").value.trim();
-    const k = parseInt(document.getElementById("recall-k").value) || 5;
-    const sessionId = document.getElementById("recall-session").value.trim();
+    const query = (document.getElementById("recall-query") as HTMLInputElement).value.trim();
+    const k = parseInt((document.getElementById("recall-k") as HTMLInputElement).value) || 5;
+    const sessionId = (document.getElementById("recall-session") as HTMLInputElement).value.trim();
 
     if (!query) {
       this.showToast(window.t("recall.enterQuery"), true);
@@ -73,23 +107,23 @@ export class RecallPage {
     if (results) results.replaceChildren();
     this.state._recallCache = null;
     document.getElementById("recall-stats")?.classList.add("hidden");
-    document.getElementById("recall-query").readOnly = true;
-    document.getElementById("recall-k").disabled = true;
-    document.getElementById("recall-session").disabled = true;
+    (document.getElementById("recall-query") as HTMLInputElement).readOnly = true;
+    (document.getElementById("recall-k") as HTMLInputElement).disabled = true;
+    (document.getElementById("recall-session") as HTMLInputElement).disabled = true;
 
     const startTime = Date.now();
 
     try {
-      const params = { query, k };
+      const params: Record<string, string | number> = { query, k };
       if (sessionId) params.session_id = sessionId;
 
-      const data = await this.api.post("recall/test", params);
+      const data: RecallResponse = await this.api.post("recall/test", params);
       const elapsed = Date.now() - startTime;
 
       this.state._recallCache = { data, elapsed };
       this.renderResults(data, elapsed);
       if (feedback) feedback.hidden = true;
-    } catch (e) {
+    } catch (e: any) {
       if (feedback) {
         feedback.textContent = e.message || window.t("recall.fail");
         feedback.classList.add("is-error");
@@ -97,20 +131,20 @@ export class RecallPage {
     } finally {
       if (searchBtn) searchBtn.disabled = false;
       results?.setAttribute("aria-busy", "false");
-      document.getElementById("recall-query").readOnly = false;
-      document.getElementById("recall-k").disabled = false;
-      document.getElementById("recall-session").disabled = false;
+      (document.getElementById("recall-query") as HTMLInputElement).readOnly = false;
+      (document.getElementById("recall-k") as HTMLInputElement).disabled = false;
+      (document.getElementById("recall-session") as HTMLInputElement).disabled = false;
     }
   }
 
   /**
    * 渲染召回结果
-   * @param {Object} data - 召回结果数据
-   * @param {number} elapsed - 耗时（毫秒）
+   * @param data - 召回结果数据
+   * @param elapsed - 耗时（毫秒）
    */
-  renderResults(data, elapsed) {
+  renderResults(data: RecallResponse, elapsed: number): void {
     // 后端返回 results，不是 memories
-    const memories = data.results || data.memories || [];
+    const memories: RecallHit[] = data.results || data.memories || [];
     const count = memories.length;
 
     // 更新统计信息
@@ -157,13 +191,13 @@ export class RecallPage {
 
       // 分项得分回答"为什么召回它"：只渲染实际命中的检索路线，无分项时不占位
       const breakdown = mem.score_breakdown || {};
-      const routes = [];
-      [
+      const routes: string[] = [];
+      ([
         ["graph.scoreDocKW", "document_keyword_score"],
         ["graph.scoreDocVec", "document_vector_score"],
         ["graph.scoreGraphKW", "graph_keyword_score"],
         ["graph.scoreGraphVec", "graph_vector_score"],
-      ].forEach(([labelKey, field]) => {
+      ] as [string, string][]).forEach(([labelKey, field]) => {
         const value = Number(breakdown[field] || 0);
         if (value > 0) {
           routes.push('<span class="recall-route-chip"><span>' + esc(window.t(labelKey)) + '</span><b>' + value.toFixed(3) + '</b></span>');
@@ -197,13 +231,13 @@ export class RecallPage {
     // 绑定点击事件
     resultsEl.querySelectorAll(".recall-result-item").forEach(item => {
       item.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" || event.key === " ") {
+        if ((event as KeyboardEvent).key === "Enter" || (event as KeyboardEvent).key === " ") {
           event.preventDefault();
-          item.click();
+          (item as HTMLElement).click();
         }
       });
       item.addEventListener("click", () => {
-        const memoryId = item.dataset.memoryId;
+        const memoryId = (item as HTMLElement).dataset.memoryId;
         const memory = memories.find(m => String(m.memory_id || m.id) === memoryId);
         if (memory) {
           this.peek.renderMemory({
@@ -225,10 +259,10 @@ export class RecallPage {
 
   /**
    * 显示 Toast 提示
-   * @param {string} message - 提示消息
-   * @param {boolean} isError - 是否为错误
+   * @param message - 提示消息
+   * @param isError - 是否为错误
    */
-  showToast(message, isError = false) {
+  showToast(message: string, isError = false): void {
     if (window.lmShowToast) {
       window.lmShowToast(message, isError);
     }

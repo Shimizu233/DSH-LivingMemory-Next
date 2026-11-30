@@ -13,13 +13,28 @@ import {
   esc,
 } from "./modules/index.js";
 
+/*
+ * d3-force-3d 只被图谱模块用到；在入口里做类型侧引用，保证全局声明集合
+ * （进而 tsc 对 class 字段的 emit 决策）不随单个文件用什么类型而漂移。
+ */
+/// <reference path="./types/vendor.d.ts" />
+
+/** 图谱统计接口的响应体。 */
+interface GraphStatsResponse {
+  total_memories?: number;
+  graph_nodes?: number;
+  graph_edges?: number;
+  sessions?: Record<string, unknown>;
+  [key: string]: any;
+}
+
 (() => {
   "use strict";
 
   /* ================================================================
      State
      ================================================================ */
-  const state = {
+  const state: DashboardState = {
     page: "graph",
     memory: {
       items: [],
@@ -53,7 +68,7 @@ import {
   const systemPage = new SystemPage(state, api);
   const promptPage = new PromptPage(state, api);
 
-  function hydrateIcons() {
+  function hydrateIcons(): void {
     if (!window.lucide || typeof window.lucide.createIcons !== "function") return;
     window.lucide.createIcons({
       attrs: {
@@ -63,15 +78,17 @@ import {
     });
   }
 
-  function initMotionField() {
+  function initMotionField(): void {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
     let frame = 0;
     document.addEventListener("pointermove", (event) => {
+      // 断言只存在于类型层：运行时这里仍是原来那个 event
+      const pointerEvent = event as PointerEvent;
       if (frame || document.documentElement.dataset.style !== "editorial") return;
       frame = window.requestAnimationFrame(() => {
-        const x = (event.clientX / Math.max(window.innerWidth, 1) - 0.5) * 12;
-        const y = (event.clientY / Math.max(window.innerHeight, 1) - 0.5) * 12;
+        const x = (pointerEvent.clientX / Math.max(window.innerWidth, 1) - 0.5) * 12;
+        const y = (pointerEvent.clientY / Math.max(window.innerHeight, 1) - 0.5) * 12;
         document.documentElement.style.setProperty("--field-x", x.toFixed(2) + "px");
         document.documentElement.style.setProperty("--field-y", y.toFixed(2) + "px");
         frame = 0;
@@ -82,8 +99,8 @@ import {
   /* ================================================================
      Toast Notification
      ================================================================ */
-  let toastTimer;
-  function showToast(msg, isError = false) {
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  function showToast(msg: string, isError = false): void {
     const el = document.getElementById("toast");
     el.textContent = msg;
     el.classList.remove("visible", "error");
@@ -101,7 +118,7 @@ import {
      ================================================================ */
   let navigationGeneration = 0;
   let pageInitialized = false;
-  async function switchPage(name) {
+  async function switchPage(name: string): Promise<void> {
     if (pageInitialized && name === state.page) return;
     if (memoryPage._bulkBusy || memoryPage._transferBusy) {
       showToast(window.t("flow.waitForSave"));
@@ -115,8 +132,9 @@ import {
     state.page = name;
 
     document.querySelectorAll(".nav-item[data-page]").forEach(item => {
-      item.classList.toggle("active", item.dataset.page === name);
-      if (item.dataset.page === name) item.setAttribute("aria-current", "page");
+      const navItem = item as HTMLElement;
+      item.classList.toggle("active", navItem.dataset.page === name);
+      if (navItem.dataset.page === name) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     });
 
@@ -135,29 +153,29 @@ import {
     if (name === "prompts") promptPage.fetch();
   }
 
-  function normalizeLocale(locale) {
+  function normalizeLocale(locale: unknown): string {
     const lang = String(locale || "").split("-")[0];
     return ["zh", "en", "ru"].includes(lang) ? lang : "zh";
   }
 
-  function getCurrentLanguage() {
+  function getCurrentLanguage(): string {
     if (typeof window.getLanguage === "function") {
       return window.getLanguage();
     }
     return normalizeLocale(api.bridge?.getLocale?.());
   }
 
-  function initSidebar() {
+  function initSidebar(): void {
     document.querySelectorAll(".nav-item[data-page]").forEach(item => {
       item.addEventListener("click", () => {
-        switchPage(item.dataset.page);
+        switchPage((item as HTMLElement).dataset.page);
       });
     });
 
     const langMenu = document.getElementById("lang-menu");
     document.querySelectorAll(".lang-option[data-lang]").forEach(option => {
       option.addEventListener("click", () => {
-        const lang = option.dataset.lang;
+        const lang = (option as HTMLElement).dataset.lang;
         if (!lang) return;
 
         if (typeof window.setLanguage === "function") {
@@ -182,24 +200,24 @@ import {
 
     if (langMenu) {
       langMenu.addEventListener("toggle", (e) => {
-        if (e.newState === "open") {
+        if ((e as ToggleEvent).newState === "open") {
           updateLanguageMenu();
         }
       });
     }
   }
 
-  function updateLanguageMenu() {
+  function updateLanguageMenu(): void {
     const currentLang = getCurrentLanguage();
 
     document.querySelectorAll(".lang-option[data-lang]").forEach(option => {
-      const active = option.dataset.lang === currentLang;
+      const active = (option as HTMLElement).dataset.lang === currentLang;
       option.classList.toggle("active", active);
       option.setAttribute("aria-current", active ? "true" : "false");
     });
   }
 
-  function refreshDynamicI18n() {
+  function refreshDynamicI18n(): void {
     updateLanguageMenu();
 
     if (state.page === "memory") {
@@ -231,17 +249,17 @@ import {
   /* ================================================================
      Graph Page (依赖 graph-ui.js)
      ================================================================ */
-  async function fetchGraphStats() {
+  async function fetchGraphStats(): Promise<void> {
     try {
-      const data = await api.get("stats");
+      const data: GraphStatsResponse = await api.get("stats");
 
-      document.getElementById("gs-total").textContent = data.total_memories || 0;
-      document.getElementById("gs-nodes").textContent = data.graph_nodes || 0;
-      document.getElementById("gs-edges").textContent = data.graph_edges || 0;
+      document.getElementById("gs-total").textContent = String(data.total_memories || 0);
+      document.getElementById("gs-nodes").textContent = String(data.graph_nodes || 0);
+      document.getElementById("gs-edges").textContent = String(data.graph_edges || 0);
 
       const sessions = data.sessions || {};
       const sessionIds = typeof sessions === "object" ? Object.keys(sessions) : [];
-      document.getElementById("gs-sessions").textContent = sessionIds.length;
+      document.getElementById("gs-sessions").textContent = String(sessionIds.length);
 
       const sessionOptions = document.getElementById("graph-session-options");
       if (sessionOptions) {
@@ -249,7 +267,7 @@ import {
           .map(id => '<option value="' + esc(String(id)) + '"></option>')
           .join("");
       }
-    } catch (e) {
+    } catch (e: any) {
       showToast(e.message || window.t("misc.statsFail"), true);
     }
   }
@@ -257,7 +275,7 @@ import {
   /* ================================================================
      Initialization
      ================================================================ */
-  async function init() {
+  async function init(): Promise<void> {
     hydrateIcons();
     initMotionField();
     window.LMAppearance.init();

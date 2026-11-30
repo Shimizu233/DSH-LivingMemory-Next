@@ -66,6 +66,7 @@ runTypeScript();
 const artifacts = new Map();
 const cssSources = ['styles.css', 'art-direction.css', 'workflows.css', 'graph-3d.css', 'tokens.css', 'themes.css'];
 artifacts.set('styles.min.css', minifyCss(cssSources.map(rawSource).join('\n')));
+artifacts.set('appearance.min.css', minifyCss(rawSource('appearance.css')));
 artifacts.set('base.min.js', await minifyScripts('LivingMemory dashboard base', ['appearance.js', 'i18n.js']));
 artifacts.set('graph.min.js', await minifyScripts('LivingMemory dashboard graph', [
   'graph-shared.js', 'graph-topology.js', 'graph-layout-core.js', 'graph-renderer.js',

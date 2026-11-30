@@ -4,9 +4,59 @@
  */
 
 import { esc, atomLabel } from "./utils.js";
+import type { ApiClient } from "./api-client.js";
+
+/**
+ * 统计卡片读写视图。
+ *
+ * 看板沿用 "值 || 默认值" 直接写 DOM 的写法（数字自动转字符串），
+ * 这里只把 textContent 放宽成 unknown；比在每个调用点补 String() 更贴近原有行为，
+ * 也避免改写全局 getElementById 的签名。
+ */
+interface CounterView {
+  textContent: unknown;
+}
+declare function getElementById(id: string): HTMLElement;
+
+/** stats 接口的响应体。 */
+interface StatsResponse {
+  total_memories?: number;
+  status_breakdown?: Record<string, number>;
+  graph_nodes?: number;
+  atom_count?: number;
+  importance_distribution?: Record<string, number>;
+  atom_breakdown?: Record<string, number>;
+  recent_sessions?: Record<string, any>[];
+  [key: string]: any;
+}
+
+/** 备份条目。 */
+interface BackupEntry {
+  name?: string;
+  directory?: string;
+  backup_unix_time?: number;
+  backup_timestamp?: string;
+  files_copied?: number;
+  [key: string]: any;
+}
+
+/** 整合状态接口的响应体。 */
+interface ConsolidationStatus {
+  config?: Record<string, any>;
+  consolidated_count?: number;
+  archived_count?: number;
+  [key: string]: any;
+}
 
 export class SystemPage {
-  constructor(state, apiClient) {
+  /*
+   * 字段一律写成 declare：只声明类型，不在运行时生成 class 字段。
+   * 理由见 api-client.ts 中 ApiClient 的注释。
+   */
+  declare state: DashboardState;
+  declare api: ApiClient;
+
+  constructor(state: DashboardState, apiClient: ApiClient) {
     this.state = state;
     this.api = apiClient;
   }
@@ -14,7 +64,7 @@ export class SystemPage {
   /**
    * 获取系统概览数据
    */
-  async fetch() {
+  async fetch(): Promise<void> {
     // 如果有缓存且未过期，直接使用
     if (this.state._systemCache && Date.now() - this.state._systemCache.timestamp < 10000) {
       this.render(this.state._systemCache.data);
@@ -22,14 +72,14 @@ export class SystemPage {
     }
 
     try {
-      const data = await this.api.get("stats");
+      const data: StatsResponse = await this.api.get("stats");
       this.state._systemCache = { data, timestamp: Date.now() };
       this.state._systemError = "";
       this.updateFeedback();
       this.render(data);
       /* 子面板与统计互不依赖：失败不影响其余内容，也不必在每次重绘时重复请求 */
       await Promise.all([this.fetchAndRenderBackups(), this.fetchConsolidation()]);
-    } catch (e) {
+    } catch (e: any) {
       this.state._systemError = e.message || window.t("system.fetchFailed");
       this.updateFeedback();
     }
@@ -38,7 +88,7 @@ export class SystemPage {
   /**
    * 渲染页面级请求反馈
    */
-  updateFeedback() {
+  updateFeedback(): void {
     const feedback = document.getElementById("system-feedback");
     const message = document.getElementById("system-feedback-message");
     const retry = document.getElementById("system-retry");
@@ -50,9 +100,9 @@ export class SystemPage {
 
   /**
    * 渲染系统概览
-   * @param {Object} data - 统计数据
+   * @param data - 统计数据
    */
-  render(data) {
+  render(data: StatsResponse): void {
     // 更新统计卡片
     this.renderStatCards(data);
 
@@ -68,25 +118,25 @@ export class SystemPage {
 
   /**
    * 渲染统计卡片
-   * @param {Object} data - 统计数据
+   * @param data - 统计数据
    */
-  renderStatCards(data) {
+  renderStatCards(data: StatsResponse): void {
     // 后端返回字段：total_memories, status_breakdown, graph_nodes, atom_count
     const statusBreakdown = data.status_breakdown || {};
 
-    document.getElementById("ss-total").textContent = data.total_memories || 0;
-    document.getElementById("ss-active").textContent = statusBreakdown.active || 0;
-    document.getElementById("ss-archived").textContent = statusBreakdown.archived || 0;
-    document.getElementById("ss-deleted").textContent = statusBreakdown.deleted || 0;
-    document.getElementById("ss-nodes").textContent = data.graph_nodes || 0;
-    document.getElementById("ss-atoms").textContent = data.atom_count || 0;
+    (document.getElementById("ss-total") as unknown as CounterView).textContent = data.total_memories || 0;
+    (document.getElementById("ss-active") as unknown as CounterView).textContent = statusBreakdown.active || 0;
+    (document.getElementById("ss-archived") as unknown as CounterView).textContent = statusBreakdown.archived || 0;
+    (document.getElementById("ss-deleted") as unknown as CounterView).textContent = statusBreakdown.deleted || 0;
+    (document.getElementById("ss-nodes") as unknown as CounterView).textContent = data.graph_nodes || 0;
+    (document.getElementById("ss-atoms") as unknown as CounterView).textContent = data.atom_count || 0;
   }
 
   /**
    * 渲染重要性分布图表
-   * @param {Object} distribution - 分布数据 {"0-1": N, "1-2": N, ...}
+   * @param distribution - 分布数据 {"0-1": N, "1-2": N, ...}
    */
-  renderImportanceChart(distribution) {
+  renderImportanceChart(distribution: Record<string, number>): void {
     const chartEl = document.getElementById("importance-chart");
     if (!chartEl) return;
 
@@ -117,16 +167,16 @@ export class SystemPage {
 
   /**
    * 渲染 Atom 类型图表
-   * @param {Object} types - 类型数据 {episodic: N, factual: N, ...}
+   * @param types - 类型数据 {episodic: N, factual: N, ...}
    */
-  renderAtomChart(types) {
+  renderAtomChart(types: Record<string, number>): void {
     const chartEl = document.getElementById("atom-chart");
     if (!chartEl) return;
 
     // 后端返回 atom_breakdown
     const atomBreakdown = types || {};
     /* SQL 不保证顺序，按数量降序读起来才有主次 */
-    const entries = Object.entries(atomBreakdown).sort((a, b) => b[1] - a[1]);
+    const entries: [string, number][] = Object.entries(atomBreakdown).sort((a, b) => b[1] - a[1]);
 
     if (entries.length === 0) {
       chartEl.innerHTML = '<div class="bar-chart-empty">' + window.t("system.noAtoms") + '</div>';
@@ -152,9 +202,9 @@ export class SystemPage {
 
   /**
    * 渲染活跃会话列表
-   * @param {Array} sessions - 会话列表
+   * @param sessions - 会话列表
    */
-  renderSessionList(sessions) {
+  renderSessionList(sessions: Record<string, any>[]): void {
     const listEl = document.getElementById("session-list");
     if (!listEl) return;
 
@@ -181,9 +231,9 @@ export class SystemPage {
 
   /**
    * 渲染备份列表
-   * @param {Array} backups - 备份列表
+   * @param backups - 备份列表
    */
-  renderBackupList(backups) {
+  renderBackupList(backups: BackupEntry[]): void {
     const listEl = document.getElementById("backup-list");
     if (!listEl) return;
 
@@ -219,7 +269,7 @@ export class SystemPage {
   /**
    * 获取并渲染备份列表
    */
-  async fetchAndRenderBackups() {
+  async fetchAndRenderBackups(): Promise<void> {
     try {
       const data = await this.api.get("backups");
       this.renderBackupList(data.backups || []);
@@ -235,9 +285,9 @@ export class SystemPage {
   /**
    * 获取并渲染记忆整合状态
    */
-  async fetchConsolidation() {
+  async fetchConsolidation(): Promise<void> {
     try {
-      const data = await this.api.get("consolidation/status");
+      const data: ConsolidationStatus = await this.api.get("consolidation/status");
       this.state._consolidationEnabled = Boolean(data.config && data.config.enabled);
       this.renderConsolidation(data);
     } catch (e) {
@@ -248,9 +298,9 @@ export class SystemPage {
 
   /**
    * 渲染记忆整合面板
-   * @param {Object} data - {config, consolidated_count, archived_count}
+   * @param data - {config, consolidated_count, archived_count}
    */
-  renderConsolidation(data) {
+  renderConsolidation(data: ConsolidationStatus): void {
     const config = data.config || {};
     const metaEl = document.getElementById("consolidation-meta");
     if (metaEl) {
@@ -274,20 +324,20 @@ export class SystemPage {
     }
 
     const consolidatedEl = document.getElementById("cons-consolidated");
-    if (consolidatedEl) consolidatedEl.textContent = data.consolidated_count || 0;
+    if (consolidatedEl) (consolidatedEl as unknown as CounterView).textContent = data.consolidated_count || 0;
     const archivedEl = document.getElementById("cons-archived");
-    if (archivedEl) archivedEl.textContent = data.archived_count || 0;
+    if (archivedEl) (archivedEl as unknown as CounterView).textContent = data.archived_count || 0;
 
     /* 未启用时点击只会返回 skipped，控件状态应直接说明这一点 */
-    const runBtn = document.getElementById("cons-run-btn");
+    const runBtn = document.getElementById("cons-run-btn") as HTMLButtonElement | null;
     if (runBtn) runBtn.disabled = !config.enabled;
   }
 
   /**
    * 手动触发一轮记忆整合
    */
-  async runConsolidation() {
-    const button = document.getElementById("cons-run-btn");
+  async runConsolidation(): Promise<void> {
+    const button = document.getElementById("cons-run-btn") as HTMLButtonElement | null;
     const resultEl = document.getElementById("cons-run-result");
     if (button) button.disabled = true;
     if (resultEl) resultEl.textContent = window.t("system.consRunning");
@@ -312,7 +362,7 @@ export class SystemPage {
         }
       }
       await this.fetchConsolidation();
-    } catch (e) {
+    } catch (e: any) {
       if (resultEl) resultEl.textContent = e.message || window.t("misc.requestFailed");
     } finally {
       if (button) button.disabled = !this.state._consolidationEnabled;
@@ -322,7 +372,7 @@ export class SystemPage {
   /**
    * 初始化事件监听
    */
-  initEventListeners() {
+  initEventListeners(): void {
     const runBtn = document.getElementById("cons-run-btn");
     if (runBtn) runBtn.addEventListener("click", () => this.runConsolidation());
     const retry = document.getElementById("system-retry");

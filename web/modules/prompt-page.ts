@@ -4,9 +4,59 @@
  */
 
 import { esc, confirmDiscardChanges } from "./utils.js";
+import type { ApiClient } from "./api-client.js";
+
+/** 提示词条目（列表与详情共用的字段视图）。 */
+interface PromptEntry {
+  id: string;
+  category?: string;
+  name?: string;
+  name_en?: string;
+  description?: string;
+  description_en?: string;
+  usage_note?: string;
+  usage_note_en?: string;
+  variables?: string[];
+  is_custom?: boolean;
+  content?: string;
+  [key: string]: any;
+}
+
+/** 提示词分类。 */
+interface PromptCategory {
+  id: string;
+  name?: string;
+  name_en?: string;
+  description?: string;
+  description_en?: string;
+  [key: string]: any;
+}
+
+/** prompts 列表接口的响应体。 */
+interface PromptListResponse {
+  prompts?: PromptEntry[];
+  categories?: PromptCategory[];
+  [key: string]: any;
+}
 
 export class PromptPage {
-  constructor(state, apiClient) {
+  /*
+   * 字段一律写成 declare：只声明类型，不在运行时生成 class 字段。
+   * 理由见 api-client.ts 中 ApiClient 的注释。
+   */
+  declare state: DashboardState;
+  declare api: ApiClient;
+  declare prompts: PromptEntry[];
+  declare categories: PromptCategory[];
+  declare editingId: string | null;
+  declare editContent: string | null;
+  declare _resetMode: boolean;
+  declare _editorGeneration: number;
+  declare _opening: boolean;
+  declare _busy: boolean;
+  declare _textareaInputHandler: (() => void) | undefined;
+
+  constructor(state: DashboardState, apiClient: ApiClient) {
     this.state = state;
     this.api = apiClient;
     this.prompts = [];
@@ -20,11 +70,10 @@ export class PromptPage {
   /**
    * 按当前语言选择中/英文文案
    * 非中文语言优先英文字段，缺失时回退中文
-   * @param {string} zhText - 中文字段
-   * @param {string} enText - 英文字段
-   * @returns {string}
+   * @param zhText - 中文字段
+   * @param enText - 英文字段
    */
-  _pickLang(zhText, enText) {
+  _pickLang(zhText?: string, enText?: string): string {
     const lang = window.getLanguage ? window.getLanguage() : "zh";
     if (lang === "zh") return zhText || enText || "";
     return enText || zhText || "";
@@ -33,15 +82,15 @@ export class PromptPage {
   /**
    * 获取提示词列表
    */
-  async fetch() {
+  async fetch(): Promise<void> {
     try {
-      const data = await this.api.get("prompts");
+      const data: PromptListResponse = await this.api.get("prompts");
       this.prompts = data.prompts || [];
       this.categories = data.categories || [];
       this.state._promptError = "";
       this.updateFeedback();
       this.render();
-    } catch (e) {
+    } catch (e: any) {
       this.state._promptError = e.message || window.t("prompt.fetchFailed");
       this.updateFeedback();
     }
@@ -50,7 +99,7 @@ export class PromptPage {
   /**
    * 渲染页面级请求反馈
    */
-  updateFeedback() {
+  updateFeedback(): void {
     const feedback = document.getElementById("prompt-feedback");
     const message = document.getElementById("prompt-feedback-message");
     const retry = document.getElementById("prompt-retry");
@@ -63,7 +112,7 @@ export class PromptPage {
   /**
    * 渲染主页面
    */
-  render() {
+  render(): void {
     const container = document.getElementById("prompt-content");
     if (!container) return;
 
@@ -74,7 +123,7 @@ export class PromptPage {
     }
 
     // 按分类分组
-    const grouped = {};
+    const grouped: Record<string, PromptEntry[]> = {};
     this.prompts.forEach((p) => {
       const cat = p.category || "other";
       if (!grouped[cat]) grouped[cat] = [];
@@ -84,7 +133,7 @@ export class PromptPage {
     let html = "";
 
     for (const [catId, prompts] of Object.entries(grouped)) {
-      const catInfo = this.categories.find((c) => c.id === catId) || {};
+      const catInfo = this.categories.find((c) => c.id === catId) || ({} as PromptCategory);
       const catName = this._pickLang(catInfo.name, catInfo.name_en) || catId;
       // 中文界面附英文副标题，其他语言只显示当前语言名称
       const catNameAlt =
@@ -176,7 +225,7 @@ export class PromptPage {
     // 绑定编辑按钮事件
     container.querySelectorAll(".prompt-edit-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const id = btn.dataset.id;
+        const id = (btn as HTMLElement).dataset.id;
         this.openEditor(id);
       });
     });
@@ -184,9 +233,9 @@ export class PromptPage {
 
   /**
    * 打开编辑器
-   * @param {string} promptId - 提示词ID
+   * @param promptId - 提示词ID
    */
-  async openEditor(promptId) {
+  async openEditor(promptId: string): Promise<void> {
     const generation = ++this._editorGeneration;
     if (!await this.canLeave() || generation !== this._editorGeneration) return;
     const prompt = this.prompts.find((p) => p.id === promptId);
@@ -195,7 +244,7 @@ export class PromptPage {
     this._opening = true;
     this.updateEditorControls();
     try {
-      const detail = await this.api.get("prompts/detail", { id: promptId });
+      const detail: PromptEntry = await this.api.get("prompts/detail", { id: promptId });
       if (generation !== this._editorGeneration) return;
       this.editingId = promptId;
       this.editContent = detail.content || "";
@@ -205,7 +254,7 @@ export class PromptPage {
 
       document.getElementById("prompt-editor-title").textContent =
         this._pickLang(prompt.name, prompt.name_en) || prompt.id;
-      document.getElementById("prompt-editor-textarea").value =
+      (document.getElementById("prompt-editor-textarea") as HTMLTextAreaElement).value =
         this.editContent;
       const variables = detail.variables || [];
       document.getElementById("prompt-editor-vars").innerHTML = variables
@@ -221,14 +270,14 @@ export class PromptPage {
       editorEl.classList.remove("hidden");
 
       // 绑定按钮事件
-      const saveBtn = document.getElementById("prompt-save-btn");
-      const resetBtn = document.getElementById("prompt-reset-btn");
-      const cancelBtn = document.getElementById("prompt-cancel-btn");
-      const textarea = document.getElementById("prompt-editor-textarea");
+      const saveBtn = document.getElementById("prompt-save-btn") as HTMLButtonElement;
+      const resetBtn = document.getElementById("prompt-reset-btn") as HTMLButtonElement;
+      const cancelBtn = document.getElementById("prompt-cancel-btn") as HTMLButtonElement;
+      const textarea = document.getElementById("prompt-editor-textarea") as HTMLTextAreaElement;
 
-      const newSaveBtn = saveBtn.cloneNode(true);
-      const newResetBtn = resetBtn.cloneNode(true);
-      const newCancelBtn = cancelBtn.cloneNode(true);
+      const newSaveBtn = saveBtn.cloneNode(true) as HTMLButtonElement;
+      const newResetBtn = resetBtn.cloneNode(true) as HTMLButtonElement;
+      const newCancelBtn = cancelBtn.cloneNode(true) as HTMLButtonElement;
       saveBtn.parentNode.replaceChild(newSaveBtn, saveBtn);
       resetBtn.parentNode.replaceChild(newResetBtn, resetBtn);
       cancelBtn.parentNode.replaceChild(newCancelBtn, cancelBtn);
@@ -250,7 +299,7 @@ export class PromptPage {
           this._resetMode = false;
         }
         const modified = textarea.value !== this.editContent;
-        const currentSaveBtn = document.getElementById("prompt-save-btn");
+        const currentSaveBtn = document.getElementById("prompt-save-btn") as HTMLButtonElement | null;
         if (currentSaveBtn) currentSaveBtn.disabled = this._busy || !modified;
       };
       textarea.addEventListener("input", this._textareaInputHandler);
@@ -261,7 +310,7 @@ export class PromptPage {
       this.updateEditorControls();
       textarea.focus({ preventScroll: true });
       editorEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    } catch (e) {
+    } catch (e: any) {
       if (generation === this._editorGeneration) this.showToast(e.message || window.t("prompt.loadFailed"), true);
     } finally {
       if (generation === this._editorGeneration) {
@@ -274,9 +323,9 @@ export class PromptPage {
   /**
    * 保存提示词
    */
-  async savePrompt() {
+  async savePrompt(): Promise<void> {
     if (this._busy || !this.editingId || !this.hasUnsavedChanges()) return;
-    const textarea = document.getElementById("prompt-editor-textarea");
+    const textarea = document.getElementById("prompt-editor-textarea") as HTMLTextAreaElement | null;
     if (!textarea) return;
     const content = textarea.value;
 
@@ -299,7 +348,7 @@ export class PromptPage {
       this.editContent = content;
       await this.fetch();
       await this.closeEditor({ force: true });
-    } catch (e) {
+    } catch (e: any) {
       console.error("[PromptPage] savePrompt failed:", e);
       this.showToast(e.message || window.t("prompt.saveFailed"), true);
     } finally {
@@ -311,7 +360,7 @@ export class PromptPage {
   /**
    * 填充默认内容到编辑器（不保存，需手动点保存）
    */
-  async resetPrompt() {
+  async resetPrompt(): Promise<void> {
     if (!await this.canLeave()) return;
     if (!this.editingId) {
       console.error("[PromptPage] resetPrompt: editingId is empty");
@@ -323,21 +372,21 @@ export class PromptPage {
     const promptId = this.editingId;
 
     try {
-      const result = await this.api.get("prompts/default", {
+      const result: PromptEntry = await this.api.get("prompts/default", {
         id: promptId,
       });
       const newContent = result.content || "";
-      const textarea = document.getElementById("prompt-editor-textarea");
+      const textarea = document.getElementById("prompt-editor-textarea") as HTMLTextAreaElement | null;
       if (textarea) {
         textarea.value = newContent;
       }
       this._resetMode = true;
-      const saveBtn = document.getElementById("prompt-save-btn");
+      const saveBtn = document.getElementById("prompt-save-btn") as HTMLButtonElement | null;
       if (saveBtn) saveBtn.disabled = false;
       const statusEl = document.getElementById("prompt-editor-status");
       if (statusEl)
         statusEl.textContent = " " + window.t("prompt.defaultFilledStatus");
-    } catch (e) {
+    } catch (e: any) {
       console.error("[PromptPage] resetPrompt failed:", e);
       this.showToast(e.message || window.t("prompt.resetFailed"), true);
     } finally {
@@ -349,7 +398,7 @@ export class PromptPage {
   /**
    * 关闭编辑器
    */
-  async closeEditor({ force = false } = {}) {
+  async closeEditor({ force = false }: { force?: boolean } = {}): Promise<boolean> {
     if (!force && !await this.canLeave()) return false;
     this._editorGeneration++;
     this._opening = false;
@@ -361,12 +410,12 @@ export class PromptPage {
     return true;
   }
 
-  hasUnsavedChanges() {
+  hasUnsavedChanges(): boolean {
     if (!this.editingId) return false;
-    return this._resetMode || document.getElementById("prompt-editor-textarea").value !== this.editContent;
+    return this._resetMode || (document.getElementById("prompt-editor-textarea") as HTMLTextAreaElement).value !== this.editContent;
   }
 
-  async canLeave() {
+  async canLeave(): Promise<boolean> {
     if (this._busy) {
       this.showToast(window.t("flow.waitForSave"));
       return false;
@@ -374,7 +423,7 @@ export class PromptPage {
     return !this.hasUnsavedChanges() || await confirmDiscardChanges();
   }
 
-  updateEditorControls() {
+  updateEditorControls(): void {
     const feedback = document.getElementById("prompt-editor-feedback");
     if (feedback) {
       feedback.hidden = !this._busy && !this._opening;
@@ -382,16 +431,16 @@ export class PromptPage {
     }
     const editor = document.getElementById("prompt-editor");
     if (editor) editor.inert = Boolean(this._busy || this._opening);
-    const save = document.getElementById("prompt-save-btn");
+    const save = document.getElementById("prompt-save-btn") as HTMLButtonElement | null;
     if (save) save.disabled = this._busy || !this.hasUnsavedChanges();
-    const reset = document.getElementById("prompt-reset-btn");
+    const reset = document.getElementById("prompt-reset-btn") as HTMLButtonElement | null;
     if (reset) reset.disabled = Boolean(this._busy);
   }
 
   /**
    * 语言切换后刷新已打开编辑器的标题
    */
-  refreshEditorTitle() {
+  refreshEditorTitle(): void {
     if (!this.editingId) return;
     const prompt = this.prompts.find((p) => p.id === this.editingId);
     const titleEl = document.getElementById("prompt-editor-title");
@@ -402,10 +451,10 @@ export class PromptPage {
 
   /**
    * 显示 Toast 提示
-   * @param {string} message - 提示消息
-   * @param {boolean} isError - 是否为错误
+   * @param message - 提示消息
+   * @param isError - 是否为错误
    */
-  showToast(message, isError = false) {
+  showToast(message: string, isError = false): void {
     if (window.lmShowToast) {
       window.lmShowToast(message, isError);
     }

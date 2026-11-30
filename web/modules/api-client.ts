@@ -1,15 +1,29 @@
 /**
- * API Client - 封装 LivingMemory 看板 HTTP JSON API
- *
- * 使用 fetch 访问 {dashboardBasePath}/api/*（默认 /livingmemory/api/*）。
- *
- * 路径写法保持相对（"api/xxx"），因此天然跟随可配置的 dashboardBasePath：
- * 只要页面自身是从 {basePath}/ 打开的，相对 URL 就会解析到 {basePath}/api/xxx。
- * 如需强制指定，可在页面里提前设置 window.__LIVINGMEMORY_API_BASE__ = "/xxx/api/"。
- *
- * 响应约定：后端统一返回 {ok:true, data:...} / {ok:false, error:"..."}；
- * unwrapResponse() 同时接受 {status:"ok", data:...} / {status:"error", message:...} 信封。
+ * ApiClient - 访问 LivingMemory 看板 HTTP JSON API
  */
+
+/** 外观/语言模块读取的只读上下文 shim。 */
+export interface ApiBridge {
+  getContext(): Record<string, unknown>;
+  getLocale(): string;
+  onContext?(callback: (context: Record<string, unknown>) => void): void;
+}
+
+/** 一次 HTTP 请求的选项。 */
+export interface ApiRequestOptions {
+  method?: string;
+  body?: any;
+  retries?: number;
+}
+
+/** 后端统一响应信封（成功 / 失败）。 */
+export interface ApiEnvelope {
+  ok?: boolean;
+  data?: any;
+  error?: string;
+  message?: string;
+  status?: "ok" | "error";
+}
 
 /** API 相对/绝对基址（始终以 / 结尾）。 */
 function resolveApiBase() {
@@ -22,17 +36,35 @@ function resolveApiBase() {
 
 /**
  * 去掉可选的 "page/" 前缀与多余斜杠，得到 api/ 下的干净路径。
- * @param {string} path - 如 "memories/detail" 或 "/page/memories/detail"
- * @returns {string}
+ * @param path - 如 "memories/detail" 或 "/page/memories/detail"
  */
-function buildEndpoint(path) {
+function buildEndpoint(path: string) {
   let cleanPath = String(path == null ? "" : path).trim();
   cleanPath = cleanPath.replace(/^\/+/, "").replace(/^page\//, "");
   cleanPath = cleanPath.replace(/\/{2,}/g, "/");
   return resolveApiBase() + cleanPath;
 }
 
+/*
+ * 类字段一律写成 `declare`：只告诉类型层"这些字段存在"，编译产物里不落地。
+ * 保留 JS 原有的写法，避免 class 字段的 define 语义（ES2022 默认）
+ * 把构造函数里已经赋好的值用 undefined 再覆盖一遍。
+ * 值是 null 的字段用初始化器表达（语义等价且 emit 最接近迁移前）。
+ */
 export class ApiClient {
+  /*
+   * 一律写成 declare：只声明类型，不生成 class 字段。
+   *
+   * 这是本项目看板模块的既定写法。tsconfig.web.json 开着 experimentalDecorators，
+   * 而 TS 5.9 在该模式下会按旧版装饰器语义，把没有初始化器的字段从类体搬进
+   * 构造函数里重新赋值——裸声明会退化成 `this.bridge = void 0`，
+   * 把构造函数已经赋好的值覆盖掉。declare 字段在两套语义下都不落地，最稳。
+   * 值是 null 的字段用初始化器表达（语义等价且不经过上述搬运）。
+   */
+  declare bridge: ApiBridge;
+  declare _context: Record<string, any>;
+  declare _pendingGets: Map<string, Promise<any>>;
+
   constructor() {
     /*
      * 外观/语言模块可以读取这个只读上下文 shim；
@@ -54,7 +86,6 @@ export class ApiClient {
 
   /**
    * 页面无需等待宿主，直接返回空上下文。
-   * @returns {Promise<Object>}
    */
   async ready() {
     return this._context;
@@ -62,7 +93,6 @@ export class ApiClient {
 
   /**
    * 获取当前上下文
-   * @returns {Object}
    */
   getContext() {
     return this._context || {};
@@ -70,23 +100,20 @@ export class ApiClient {
 
   /**
    * 构建 endpoint 路径
-   * @param {string} path - 原始路径（如 "stats", "memories"）
-   * @returns {string} 带 api 前缀的路径（如 "api/stats"）
+   * @param path - 原始路径（如 "stats", "memories"）
+   * @returns 带 api 前缀的路径（如 "api/stats"）
    */
-  buildEndpoint(path) {
+  buildEndpoint(path: string) {
     return buildEndpoint(path);
   }
 
   /**
    * 通用 API 请求（带重试）
-   * @param {string} path - API 路径
-   * @param {Object} options - 请求选项
-   * @param {string} options.method - HTTP 方法（GET/POST）
-   * @param {Object} options.body - 请求体（POST）
-   * @param {number} options.retries - 重试次数
-   * @returns {Promise<any>} 原始 JSON 响应
+   * @param path - API 路径
+   * @param options - 请求选项
+   * @returns 原始 JSON 响应
    */
-  async request(path, options = {}) {
+  async request(path: string, options: ApiRequestOptions = {}) {
     const method = options.method || "GET";
     const body = options.body;
     // GET 幂等可安全重试；POST 可能非幂等（如 memories/update 可能新建记忆），
@@ -94,10 +121,10 @@ export class ApiClient {
     const retries = options.retries ?? (method === "GET" ? 2 : 0);
     const url = buildEndpoint(path);
 
-    let lastError;
+    let lastError: unknown;
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
-        const init = { method, headers: { accept: "application/json" } };
+        const init: RequestInit & { headers: Record<string, string> } = { method, headers: { accept: "application/json" } };
         if (method !== "GET" && body !== undefined) {
           init.headers["content-type"] = "application/json";
           init.body = JSON.stringify(body || {});
@@ -137,10 +164,10 @@ export class ApiClient {
    * - 失败：{ok: false, error: "..."}
    * 同时兼容上游 AstrBot 的 {status:"ok"|"error"} 信封。
    *
-   * @param {Object} response - API 响应
-   * @returns {any} 解包后的数据
+   * @param response - API 响应
+   * @returns 解包后的数据
    */
-  unwrapResponse(response) {
+  unwrapResponse(response: ApiEnvelope | null | undefined) {
     if (response && response.ok === true && Object.prototype.hasOwnProperty.call(response, "data")) {
       return response.data;
     }
@@ -158,11 +185,11 @@ export class ApiClient {
 
   /**
    * GET 请求
-   * @param {string} path - API 路径
-   * @param {Object} params - Query 参数
-   * @returns {Promise<any>} 响应数据
+   * @param path - API 路径
+   * @param params - Query 参数
+   * @returns 响应数据
    */
-  async get(path, params = {}) {
+  async get(path: string, params: Record<string, any> = {}) {
     const query = new URLSearchParams(params);
     query.sort();
     const qs = query.toString();
@@ -178,11 +205,11 @@ export class ApiClient {
 
   /**
    * POST 请求
-   * @param {string} path - API 路径
-   * @param {Object} body - 请求体
-   * @returns {Promise<any>} 响应数据
+   * @param path - API 路径
+   * @param body - 请求体
+   * @returns 响应数据
    */
-  async post(path, body = {}, options = {}) {
+  async post(path: string, body: any = {}, options: { retries?: number } = {}) {
     return this.unwrapResponse(await this.request(path, {
       method: "POST",
       body,
