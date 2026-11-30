@@ -21,6 +21,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
+const { dshHome } = require('./dsh-home.cjs');
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -40,12 +41,12 @@ function log(msg) { console.log(`[verify] ${msg}`); }
 function fail(msg) { console.error(`[verify] ❌ ${msg}`); process.exitCode = 1; }
 
 function dshBin() {
-  const candidates = [
-    path.join(process.execPath, '..', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'),
-    path.join(path.dirname(process.execPath), 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'),
-  ];
-  for (const c of candidates) if (fs.existsSync(c)) return c;
-  return null;
+  try {
+    const candidate = path.join(dshHome(), 'lib', 'bin.js');
+    return fs.existsSync(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
 }
 
 function portFree(port) {
@@ -198,4 +199,6 @@ async function main() {
   }
 }
 
-main().catch((e) => { console.error('[verify] 异常:', e); process.exitCode = 1; });
+if (require.main === module) main().catch((e) => { console.error('[verify] 异常:', e); process.exitCode = 1; });
+
+module.exports = { dshBin };

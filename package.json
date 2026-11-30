@@ -6,7 +6,6 @@
   "main": "dist/index.js",
   "type": "commonjs",
   "dependencies": {
-    "@deepseek-ai/schemastery": "^3.20.0-alpha.2",
     "@node-rs/jieba": "2.0.2"
   },
   "dsh": {
@@ -46,7 +45,8 @@
     "dsh": "^0.2.3-alpha.3"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0-alpha.2"
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/schemastery": "~3.20.0-alpha.2"
   },
   "license": "AGPL-3.0-or-later",
   "scripts": {

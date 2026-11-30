@@ -146,6 +146,8 @@ function tryRequire(id) {
 
 function apply(ctx, rawConfig = {}) {
   const cfg = resolveConfig(rawConfig || {});
+  // null = 服务尚未挂载；true = 路由已注册；false = 未启用或挂载失败。
+  let dashboardMounted = null;
   /** volatile 访问器每次读取都刷新，已创建的抽取器也持有同一配置对象。 */
   function refreshConfig() {
     Object.assign(cfg, resolveConfig(rawConfig || {}));
@@ -873,6 +875,7 @@ function apply(ctx, rawConfig = {}) {
       try {
         const webServer = c.webServer;
         if (!webServer || typeof webServer.register !== 'function') {
+          dashboardMounted = false;
           log.warn('[livingmemory] webServer 不可用，看板未挂载');
           return;
         }
@@ -891,8 +894,16 @@ function apply(ctx, rawConfig = {}) {
       credentials: { resolve: async (ref) => (credentialsSvc ? credentialsSvc.resolve(ref) : undefined) },
     });
         if (typeof dispose === 'function') c.effect(() => dispose);
+        dashboardMounted = true;
         log.info(`[livingmemory] 看板已挂载 ${cfg.dashboardBasePath}/`);
+        appendActivationLog({
+          event: 'dashboard-mounted', pid: process.pid, applyMs: Date.now() - tApply,
+          openMs, lateMods: Object.keys(lateMods), role: cfg.role,
+          dashboardConfig: cfg.dashboard, dashboardMounted,
+          basePath: cfg.dashboardBasePath,
+        });
       } catch (e) {
+        dashboardMounted = false;
         log.warn(`[livingmemory] 看板挂载失败: ${e?.message || e}`);
       }
     }, 'webServer');
@@ -932,7 +943,10 @@ function apply(ctx, rawConfig = {}) {
 
   const applyMs = Date.now() - tApply;
   log.info(`[livingmemory] 激活完成 apply=${applyMs}ms openDb=${openMs}ms 惰性模块=${Object.keys(lateMods).length}（工具在 agent/created 按 agent 注册）`);
-  appendActivationLog({ pid: process.pid, applyMs, openMs, lateMods: Object.keys(lateMods), role: cfg.role, dashboard: cfg.dashboard, basePath: cfg.dashboardBasePath });
+  appendActivationLog({
+    pid: process.pid, applyMs, openMs, lateMods: Object.keys(lateMods), role: cfg.role,
+    dashboardConfig: cfg.dashboard, dashboardMounted, basePath: cfg.dashboardBasePath,
+  });
 }
 
 module.exports = { name, apply, inject, Config };

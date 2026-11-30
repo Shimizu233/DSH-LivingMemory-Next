@@ -55,7 +55,7 @@ function verifyPackage(directory) {
   for (const relative of [
     'dist/index.js', 'dist/client.js', 'dist/web/index.html', 'cordis.patch.yml',
     'locale/zh.json', 'locale/en.json', 'icon.svg', 'LICENSE', 'NOTICE', 'README.md',
-    'node_modules/@node-rs/jieba/package.json', 'node_modules/@deepseek-ai/schemastery/package.json',
+    'node_modules/@node-rs/jieba/package.json',
   ]) {
     if (!fs.existsSync(path.join(directory, relative))) throw new Error(`Release is missing ${relative}`);
   }
@@ -63,17 +63,22 @@ function verifyPackage(directory) {
   if (!client.includes(`id: '${pkg.name}'`) && !client.includes(`id: "${pkg.name}"`)) {
     throw new Error('Client loader id does not match package name');
   }
-  const exported = require(path.join(directory, 'dist/index.js'));
-  if (exported.name !== pkg.name || typeof exported.apply !== 'function' || exported.Config === undefined) {
-    throw new Error('Host entry failed to load from the release package');
-  }
-  // Cordis 是 DSH 提供的 peer 依赖；重复打包会造成宿主服务实例分裂。
-  if (fs.existsSync(path.join(directory, 'node_modules/@deepseek-ai/cordis'))) {
-    throw new Error('Cordis must be provided by DSH, not bundled');
+  // Cordis 与 schemastery 由 DSH 提供；重复打包会造成宿主实例分裂和 ESM 竞争。
+  for (const hostPackage of ['cordis', 'schemastery', 'cosmokit']) {
+    if (fs.existsSync(path.join(directory, 'node_modules/@deepseek-ai', hostPackage))) {
+      throw new Error(`${hostPackage} must be provided by DSH, not bundled`);
+    }
   }
   for (const relative of ['src', 'test', 'tools', 'web', 'node_modules/typescript']) {
     if (fs.existsSync(path.join(directory, relative))) throw new Error(`Unexpected source or development path in release: ${relative}`);
   }
+  const probe = [
+    `const exported = require(${JSON.stringify(path.join(directory, 'dist/index.js'))});`,
+    `if (exported.name !== ${JSON.stringify(pkg.name)} || typeof exported.apply !== 'function' || exported.Config === undefined) throw new Error('Host entry failed to load');`,
+  ].join('');
+  run(process.execPath, ['-e', probe], {
+    env: { ...process.env, NODE_PATH: path.join(root, 'node_modules') },
+  });
 }
 
 try {
