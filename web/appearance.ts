@@ -105,11 +105,13 @@
       });
     }
     const glass: any = dialog!.querySelector('[name="appearance-glass"]');
-    glass.value = custom.glass ?? (parseFloat(getComputedStyle(root).getPropertyValue("--glass-strength")) || 0);
+    if (glass) glass.value = custom.glass ?? (parseFloat(getComputedStyle(root).getPropertyValue("--glass-strength")) || 0);
     const picker: any = dialog!.querySelector('[name="appearance-accent-custom"]');
-    picker.value = custom.accent || getComputedStyle(root).getPropertyValue("--accent").trim().slice(0, 7) || "#007aff";
-    (document.getElementById("appearance-wp-image")! as HTMLElement).hidden = !image;
-    (document.getElementById("appearance-css")! as HTMLTextAreaElement).value = css;
+    if (picker) picker.value = custom.accent || getComputedStyle(root).getPropertyValue("--accent").trim().slice(0, 7) || "#007aff";
+    const wallpaperImage = document.getElementById("appearance-wp-image") as HTMLElement | null;
+    if (wallpaperImage) wallpaperImage.hidden = !image;
+    const cssInput = document.getElementById("appearance-css") as HTMLTextAreaElement | null;
+    if (cssInput) cssInput.value = css;
   }
 
   function apply(this: any) {

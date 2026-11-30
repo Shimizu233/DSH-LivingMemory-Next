@@ -31,6 +31,12 @@ interface GraphStatsResponse {
 (() => {
   "use strict";
 
+  /* 发布构建会压缩变量名；发生异常时保留源文件与行号，便于定位。 */
+  window.addEventListener("error", (event: any) => {
+    if (!event?.error) return;
+    console.error(`[livingmemory] ${event.filename}:${event.lineno}:${event.colno}`, event.error);
+  });
+
   /* ================================================================
      State
      ================================================================ */
@@ -278,7 +284,11 @@ interface GraphStatsResponse {
   async function init(this: any): Promise<void> {
     hydrateIcons();
     initMotionField();
-    window.LMAppearance.init();
+    // 外观面板是可选控件；面板缺件不应阻断记忆/召回/图谱初始化。
+    if (window.LMAppearance?.init) {
+      try { window.LMAppearance.init(); }
+      catch (error: any) { console.error('[livingmemory] appearance init failed', error); }
+    }
     const context = await api.ready();
 
     if (api.bridge && typeof api.bridge.onContext === "function") {

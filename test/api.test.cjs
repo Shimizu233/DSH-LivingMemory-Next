@@ -792,6 +792,16 @@ test('看板设置页已删除，导航与模块引用完整', () => {
   }
 });
 
+test('看板初始化不依赖可选外观控件，缺件不会阻断其它页面', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'web', 'appearance.ts'), 'utf8');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'web', 'app.ts'), 'utf8');
+  assert.match(source, /if \(glass\) glass\.value/);
+  assert.match(source, /if \(picker\) picker\.value/);
+  assert.match(source, /const cssInput = document\.getElementById\("appearance-css"\) as HTMLTextAreaElement \| null/);
+  assert.match(app, /if \(window\.LMAppearance\?\.init\)/);
+  assert.match(app, /appearance init failed/);
+});
+
 // ════════════════════════════════════════════════════════════
 // 第二轮：resummarize 真实现 + 图谱 PPR 排序
 //   两个能力都通过 deps 注入假实现来离线验证（不依赖引擎模块是否已落地）
