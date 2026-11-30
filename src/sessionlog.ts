@@ -30,30 +30,30 @@ function defaultSessionsRoot() {
  * 在 `<root>/<group>/<sid>/` 里找到该会话的日志文件。
  * @returns {string|null}
  */
-function findSessionLog(root, sid) {
+function findSessionLog(root: any, sid: any) {
   const id = String(sid || '');
   if (!id) return null;
-  let groups;
+  let groups: any;
   try {
-    groups = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory());
+    groups = fs.readdirSync(root, { withFileTypes: true }).filter((d: any) => d.isDirectory());
   } catch {
     return null;
   }
   for (const g of groups) {
     const dir = path.join(root, g.name, id);
-    let names;
+    let names: any;
     try { names = fs.readdirSync(dir); } catch { continue; }
     // 优先 v4（新版正式件），否则退回任意 session*.jsonl.zstd
-    const v4 = names.find((n) => n === 'session.v4.jsonl.zstd');
-    const any = v4 || names.find((n) => LOG_NAME.test(n));
+    const v4 = names.find((n: any) => n === 'session.v4.jsonl.zstd');
+    const any = v4 || names.find((n: any) => LOG_NAME.test(n));
     if (any) return path.join(dir, any);
   }
   return null;
 }
 
 /** 返回文件里每个 zstd 帧的起始偏移。 */
-function frameOffsets(buf) {
-  const out = [];
+function frameOffsets(buf: any) {
+  const out: any = [];
   let i = buf.indexOf(ZSTD_MAGIC);
   while (i >= 0) {
     out.push(i);
@@ -66,8 +66,8 @@ function frameOffsets(buf) {
  * 扫日志找最后一条 request/header。
  * @returns {{provider:string, model:string}|null}
  */
-function readLastRequestHeaderFromFile(file) {
-  let buf;
+function readLastRequestHeaderFromFile(file: any) {
+  let buf: any;
   try { buf = fs.readFileSync(file); } catch { return null; }
   const offsets = frameOffsets(buf);
   if (!offsets.length) return null;
@@ -76,14 +76,14 @@ function readLastRequestHeaderFromFile(file) {
   for (let k = offsets.length - 1; k >= 0; k -= 1) {
     const start = offsets[k];
     const end = k + 1 < offsets.length ? offsets[k + 1] : buf.length;
-    let text;
+    let text: any;
     try { text = zlib.zstdDecompressSync(buf.subarray(start, end)).toString('utf8'); } catch { continue; }
     if (!text.includes('request/header')) continue;
     const lines = text.split('\n');
     for (let i = lines.length - 1; i >= 0; i -= 1) {
       const line = lines[i];
       if (!line.trim() || !line.includes('request/header')) continue;
-      let ev;
+      let ev: any;
       try { ev = JSON.parse(line); } catch { continue; }
       if (ev.type !== 'request/header') continue;
       const cfg = ev.data?.header?.config;

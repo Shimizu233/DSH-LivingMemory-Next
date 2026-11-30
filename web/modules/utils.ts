@@ -8,7 +8,7 @@
  * @param value - 输入值
  * @returns 0-10 范围的重要性值
  */
-export function normalizeImportance(value: number | string | null | undefined): number {
+export function normalizeImportance(this: any, value: number | string | null | undefined): number {
   let n = Number(value);
   if (!Number.isFinite(n)) n = 0.5;
   if (n <= 1) n *= 10;
@@ -20,7 +20,7 @@ export function normalizeImportance(value: number | string | null | undefined): 
  * @param detail - 记忆详情对象
  * @returns 文本内容
  */
-export function getDetailText(detail: MemoryRecord): string {
+export function getDetailText(this: any, detail: MemoryRecord): string {
   return detail.summary || detail.text || detail.content || "";
 }
 
@@ -35,8 +35,8 @@ export function getDetailText(detail: MemoryRecord): string {
  */
 const ESC_MAP: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
-export function esc(text: unknown): string {
-  return String(text).replace(/[&<>"']/g, (ch) => ESC_MAP[ch]);
+export function esc(this: any, text: unknown): string {
+  return String(text).replace(/[&<>"']/g, (ch: any) => ESC_MAP[ch]);
 }
 
 /**
@@ -44,7 +44,7 @@ export function esc(text: unknown): string {
  * @param status - 状态值（active/archived/deleted）
  * @returns HTML 字符串
  */
-export function statusPill(status: string): string {
+export function statusPill(this: any, status: string): string {
   const label = statusLabel(status);
   const cls = ["active", "archived", "deleted"].includes(status) ? status : "active";
   return '<span class="status-pill ' + cls + '">' + esc(label) + '</span>';
@@ -55,7 +55,7 @@ export function statusPill(status: string): string {
  * @param status - 状态值
  * @returns 显示文本
  */
-export function statusLabel(status: string): string {
+export function statusLabel(this: any, status: string): string {
   if (status === "active") return window.t("status.active");
   if (status === "archived") return window.t("status.archived");
   if (status === "deleted") return window.t("status.deleted");
@@ -67,7 +67,7 @@ export function statusLabel(status: string): string {
  * @param type - 类型值
  * @returns 显示文本
  */
-export function typeLabel(type: string): string {
+export function typeLabel(this: any, type: string): string {
   const normalized = String(type || "").toUpperCase();
   if (normalized === "GENERAL") return window.t("type.general");
   if (normalized === "FACT") return window.t("type.fact");
@@ -88,7 +88,7 @@ export function typeLabel(type: string): string {
  * @param origin - memory_origin 元数据值
  * @returns 显示文本
  */
-export function originLabel(origin: string): string {
+export function originLabel(this: any, origin: string): string {
   const labels: Record<string, string> = {
     agent_memorize_tool: window.t("origin.agent"),
     memory_import: window.t("origin.import"),
@@ -102,7 +102,7 @@ export function originLabel(origin: string): string {
  * @param type - 节点类型
  * @returns HTML 字符串
  */
-export function nodeBadge(type: string): string {
+export function nodeBadge(this: any, type: string): string {
   const normalized = String(type || "unknown").toLowerCase();
   return '<span class="peek-node-badge ' + esc(normalized) + '">' + esc(type || "Unknown") + '</span>';
 }
@@ -114,7 +114,7 @@ export function nodeBadge(type: string): string {
  * @param valueIsHtml - value 是否已是可信 HTML（调用方必须自行转义）
  * @returns HTML 字符串
  */
-export function metaItem(label: string, value: string, valueIsHtml = false): string {
+export function metaItem(this: any, label: string, value: string, valueIsHtml: any = false): string {
   const rendered = valueIsHtml ? value : esc(value);
   return '<div class="memory-detail-meta-item"><span class="memory-detail-meta-label">' + esc(label) + '</span><span class="memory-detail-meta-value">' + rendered + '</span></div>';
 }
@@ -125,7 +125,7 @@ export function metaItem(label: string, value: string, valueIsHtml = false): str
  * @param ms - 防抖延迟（毫秒）
  * @returns 防抖后的函数
  */
-export function debounce<T extends (...args: any[]) => any>(fn: T, ms: number): (...args: Parameters<T>) => void {
+export function debounce<T extends (...args: any[]) => any>(this: any, fn: T, ms: number): (...args: Parameters<T>) => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return function (this: unknown, ...args: Parameters<T>) {
     clearTimeout(timer);
@@ -135,21 +135,21 @@ export function debounce<T extends (...args: any[]) => any>(fn: T, ms: number): 
 
 let discardRequest: Promise<boolean> | null = null;
 
-export function confirmDiscardChanges(): Promise<boolean> {
-  const dialog = document.getElementById("discard-dialog") as HTMLDialogElement;
+export function confirmDiscardChanges(this: any): Promise<boolean> {
+  const dialog = document.getElementById("discard-dialog")! as HTMLDialogElement;
   if (discardRequest) {
     // Native close events are queued; a new action after dismissal needs a
     // fresh decision, rather than inheriting the previous cancelled result.
-    return dialog.open ? discardRequest : discardRequest.then(() => confirmDiscardChanges());
+    return dialog!.open ? discardRequest : discardRequest.then(() => confirmDiscardChanges());
   }
-  discardRequest = new Promise<boolean>(resolve => {
-    dialog.returnValue = "cancel";
-    dialog.addEventListener("close", () => {
-      const discarded = dialog.returnValue === "discard";
+  discardRequest = new Promise<boolean>((resolve: any) => {
+    dialog!.returnValue = "cancel";
+    dialog!.addEventListener("close", () => {
+      const discarded = dialog!.returnValue === "discard";
       discardRequest = null;
       resolve(discarded);
     }, { once: true });
-    dialog.showModal();
+    dialog!.showModal();
   });
   return discardRequest;
 }
@@ -159,7 +159,7 @@ export function confirmDiscardChanges(): Promise<boolean> {
  * @param type - Atom 类型
  * @returns 显示文本
  */
-export function atomLabel(type: string): string {
+export function atomLabel(this: any, type: string): string {
   const normalized = String(type || "").toLowerCase();
   const labels: Record<string, string> = {
     factual: window.t("system.atomFactual"),

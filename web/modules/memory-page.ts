@@ -112,7 +112,7 @@ export class MemoryPage {
       this.state.memory.total = total;
       this.state.memory.hasMore = data.has_more || false;
 
-      this.state.memory.items = (Array.isArray(data.items) ? data.items : []).map(item => ({
+      this.state.memory.items = (Array.isArray(data.items) ? data.items : []).map((item: any) => ({
         memory_id: item.id,
         doc_id: item.doc_id,
         summary:
@@ -139,8 +139,9 @@ export class MemoryPage {
         consolidated_count: (item.metadata && Array.isArray(item.metadata.consolidated_from))
           ? item.metadata.consolidated_from.length
           : 0,
+        text: item.text || item.content || "",
         raw: item,
-      }));
+      } as MemoryRecord));
       this.state.memory.selectedIds.clear();
       this._visibleSlice = null;
 
@@ -169,8 +170,8 @@ export class MemoryPage {
       feedback.hidden = !loading && !error;
       feedback.classList.toggle("is-error", Boolean(error));
     }
-    if (message) message.textContent = loading ? window.t("common.loading") : error;
-    if (retry) retry.hidden = !error || loading;
+      if (message) message.textContent = loading ? window.t("common.loading") : (error || "");
+    if (retry) retry.hidden = !(error) || Boolean(loading);
     if (scroll) {
       scroll.setAttribute("aria-busy", String(Boolean(loading)));
       // Keep the last successful view visible, but disable actions on stale data.
@@ -188,7 +189,7 @@ export class MemoryPage {
   renderVirtual(options: { resetScroll?: boolean } = {}): void {
     this._visibleSlice = null;
     this._measuredRowHeight = null;
-    const scrollEl = document.getElementById("memories-scroll") as VirtualScrollElement | null;
+    const scrollEl = document.getElementById("memories-scroll")! as VirtualScrollElement | null;
     if (scrollEl && options.resetScroll) scrollEl.scrollTop = 0;
 
     if (!this.state.memory.items.length) {
@@ -229,8 +230,8 @@ export class MemoryPage {
   }
 
   renderVirtualSlice(): void {
-    const tbody = document.getElementById("memories-body");
-    const scrollEl = document.getElementById("memories-scroll");
+    const tbody: any = document.getElementById("memories-body")!;
+    const scrollEl: any = document.getElementById("memories-scroll")!;
     if (!this.state.memory.items.length) {
       this.renderEmpty();
       return;
@@ -265,22 +266,22 @@ export class MemoryPage {
       const impNum = Math.min(10, Math.max(0, parseFloat(imp) || 0));
       const impCls = impNum >= 7 ? "high" : impNum >= 4 ? "medium" : "low";
 
-      const selected = this.state.memory.selectedIds.has(item.memory_id);
+      const selected = this.state.memory.selectedIds.has(item.memory_id!);
       html += '<tr data-key="' + key + '" class="' + (selected ? 'is-selected' : '') + '" style="height:' + this.ROW_HEIGHT + 'px">';
       html += '<td class="cell-select"><input type="checkbox" class="memory-select" data-memory-id="' + item.memory_id + '" ' + (selected ? 'checked' : '') + ' aria-label="' + esc(window.t("delete.selectOne", item.memory_id)) + '" /></td>';
       html += '<td class="cell-mono cell-id">' + item.memory_id + '</td>';
-      const consBadge = item.consolidated_count > 0
+      const consBadge = (item.consolidated_count || 0) > 0
         ? '<span class="type-tag cons-badge" title="' + esc(window.t("table.consolidatedTitle")) + '">' + window.t("table.consolidated", item.consolidated_count) + '</span> '
         : "";
       const lowQuality = item.summary_quality === "low";
-      const originTag = '<span class="origin-tag' + (lowQuality ? " is-low" : "") + '"' + (lowQuality ? ' title="' + esc(window.t("detail.qualityLow")) + '"' : "") + '>' + esc(originLabel(item.origin)) + '</span>';
-      html += '<td class="cell-summary"><div class="memory-summary-line">' + consBadge + '<button class="memory-open memory-summary-text" type="button" aria-label="' + esc(window.t("table.openMemory", item.memory_id)) + '">' + esc(item.summary || "") + '</button></div><div class="memory-summary-meta">' + originTag + '<span>' + esc(window.t("table.updated", item.updated_at || "--")) + '</span></div></td>';
-      html += '<td class="cell-type"><span class="type-tag">' + esc(typeLabel(item.memory_type)) + '</span></td>';
+      const originTag = '<span class="origin-tag' + (lowQuality ? " is-low" : "") + '"' + (lowQuality ? ' title="' + esc(window.t("detail.qualityLow")) + '"' : "") + '>' + esc(originLabel(item.origin || "")) + '</span>';
+      html += '<td class="cell-summary"><div class="memory-summary-line">' + consBadge + '<button class="memory-open memory-summary-text" type="button" aria-label="' + esc(window.t("table.openMemory", item.memory_id!)) + '">' + esc(item.summary || "") + '</button></div><div class="memory-summary-meta">' + originTag + '<span>' + esc(window.t("table.updated", item.updated_at || "--")) + '</span></div></td>';
+      html += '<td class="cell-type"><span class="type-tag">' + esc(typeLabel(item.memory_type || "GENERAL")) + '</span></td>';
       html += '<td class="cell-importance"><div class="importance-bar"><div class="importance-bar-track">';
       html += '<div class="importance-bar-fill ' + impCls + '" style="width:' + (impNum * 10) + '%"></div></div>';
       html += '<span style="font-size:12px;color:var(--text-secondary)">' + imp + '</span></div></td>';
-      html += '<td class="cell-status">' + statusPill(item.status) + '</td>';
-      html += '<td class="cell-created text-secondary" style="font-size:12px">' + esc(item.created_at) + '</td>';
+      html += '<td class="cell-status">' + statusPill(item.status || "active") + '</td>';
+      html += '<td class="cell-created text-secondary" style="font-size:12px">' + esc(item.created_at || "--") + '</td>';
       html += '</tr>';
     }
 
@@ -319,7 +320,7 @@ export class MemoryPage {
    * 渲染空表格
    */
   renderEmpty(): void {
-    const tbody = document.getElementById("memories-body");
+    const tbody: any = document.getElementById("memories-body")!;
     const columns = window.matchMedia?.("(max-width: 768px)").matches ? 4 : 7;
     tbody.innerHTML = '<tr><td colspan="' + columns + '" class="table-empty">' + window.t("table.noData") + '</td></tr>';
     tbody.style.paddingTop = "0";
@@ -330,58 +331,58 @@ export class MemoryPage {
   updateSelectionControls(): void {
     const unavailable = Boolean(this.state.memory.loading || this.state.memory.error || this._bulkBusy || this._transferBusy);
     const selectedIds = this.state.memory.selectedIds;
-    const pageIds = this.state.memory.items.map(item => item.memory_id);
-    const selectedOnPage = pageIds.filter(id => selectedIds.has(id)).length;
-    const selectAll = document.getElementById("mem-select-all") as HTMLInputElement | null;
+    const pageIds = this.state.memory.items.map((item: any) => item.memory_id);
+    const selectedOnPage = pageIds.filter((id: any) => selectedIds.has(id)).length;
+    const selectAll = document.getElementById("mem-select-all")! as HTMLInputElement | null;
     if (selectAll) {
       selectAll.checked = pageIds.length > 0 && selectedOnPage === pageIds.length;
       selectAll.indeterminate = selectedOnPage > 0 && selectedOnPage < pageIds.length;
       selectAll.disabled = unavailable || pageIds.length === 0;
     }
 
-    const deleteButton = document.getElementById("mem-delete-selected") as HTMLButtonElement | null;
+    const deleteButton = document.getElementById("mem-delete-selected")! as HTMLButtonElement | null;
     if (deleteButton) deleteButton.disabled = unavailable || selectedIds.size === 0;
-    const deleteLabel = document.getElementById("mem-delete-selected-label");
+    const deleteLabel: any = document.getElementById("mem-delete-selected-label")!;
     if (deleteLabel) deleteLabel.textContent = window.t("delete.selected", selectedIds.size);
 
-    const selection = document.getElementById("memory-selection");
+    const selection: any = document.getElementById("memory-selection")!;
     if (selection) selection.hidden = selectedIds.size === 0;
-    const count = document.getElementById("mem-selection-count");
+    const count: any = document.getElementById("mem-selection-count")!;
     if (count) count.textContent = window.t("flow.selectedOnPage", selectedIds.size);
-    const clear = document.getElementById("mem-clear-selection") as HTMLButtonElement | null;
+    const clear = document.getElementById("mem-clear-selection")! as HTMLButtonElement | null;
     if (clear) clear.disabled = unavailable;
-    const scope = document.getElementById("mem-export-scope");
+    const scope: any = document.getElementById("mem-export-scope")!;
     if (scope) scope.textContent = window.t(selectedIds.size ? "flow.exportSelected" : "flow.exportAll", selectedIds.size);
-    const exportButton = document.getElementById("mem-export") as HTMLButtonElement | null;
+    const exportButton = document.getElementById("mem-export")! as HTMLButtonElement | null;
     if (exportButton) exportButton.disabled = unavailable || Boolean(this._transferBusy);
-    const importButton = document.getElementById("mem-import") as HTMLButtonElement | null;
+    const importButton = document.getElementById("mem-import")! as HTMLButtonElement | null;
     if (importButton) importButton.disabled = Boolean(this._transferBusy || this._bulkBusy);
-    const filters = document.getElementById("memory-filters");
+    const filters: any = document.getElementById("memory-filters")!;
     if (filters) filters.inert = Boolean(this._transferBusy || this._bulkBusy);
-    const refresh = document.getElementById("mem-refresh") as HTMLButtonElement | null;
+    const refresh = document.getElementById("mem-refresh")! as HTMLButtonElement | null;
     if (refresh) refresh.disabled = unavailable || Boolean(this._transferBusy);
     for (const id of ["mem-transfer-format", "mem-import-duplicates", "mem-page-size"]) {
-      const input = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+      const input = document.getElementById(id)! as HTMLInputElement | HTMLSelectElement | null;
       if (input) input.disabled = Boolean(this._bulkBusy || this._transferBusy);
     }
 
-    const batchEditButton = document.getElementById("mem-batch-edit") as HTMLButtonElement | null;
+    const batchEditButton = document.getElementById("mem-batch-edit")! as HTMLButtonElement | null;
     if (batchEditButton) batchEditButton.disabled = unavailable || selectedIds.size === 0;
-    const batchEditLabel = document.getElementById("mem-batch-edit-label");
+    const batchEditLabel: any = document.getElementById("mem-batch-edit-label")!;
     if (batchEditLabel) batchEditLabel.textContent = window.t("batchEdit.button", selectedIds.size);
   }
 
   toggleAllOnPage(checked: boolean): void {
     for (const item of this.state.memory.items) {
-      if (checked) this.state.memory.selectedIds.add(item.memory_id);
-      else this.state.memory.selectedIds.delete(item.memory_id);
+      if (checked) this.state.memory.selectedIds.add(item.memory_id!);
+      else this.state.memory.selectedIds.delete(item.memory_id!);
     }
     this.syncVisibleSelection();
   }
 
   syncVisibleSelection(): void {
-    const tbody = document.getElementById("memories-body");
-    for (const checkbox of tbody?.querySelectorAll?.<HTMLInputElement>(".memory-select") || []) {
+    const tbody: any = document.getElementById("memories-body")!;
+    for (const checkbox of (tbody?.querySelectorAll?.(".memory-select") || []) as HTMLInputElement[]) {
       const selected = this.state.memory.selectedIds.has(Number(checkbox.dataset.memoryId));
       checkbox.checked = selected;
       checkbox.closest("tr")?.classList.toggle("is-selected", selected);
@@ -407,7 +408,7 @@ export class MemoryPage {
         return;
       }
 
-      const button = document.getElementById("mem-delete-selected") as HTMLButtonElement | null;
+      const button = document.getElementById("mem-delete-selected")! as HTMLButtonElement | null;
       if (button) button.disabled = true;
       const result = await this.api.post(
         "memories/batch-delete",
@@ -450,7 +451,7 @@ export class MemoryPage {
         return;
       }
 
-      const button = document.getElementById("mem-batch-edit") as HTMLButtonElement | null;
+      const button = document.getElementById("mem-batch-edit")! as HTMLButtonElement | null;
       if (button) button.disabled = true;
       const payload: { memory_ids: (number | string)[]; field: string; value: any; value_scale?: string } = { memory_ids: ids, field: edit.field, value: edit.value };
       if (edit.value_scale) payload.value_scale = edit.value_scale;
@@ -484,8 +485,8 @@ export class MemoryPage {
     this._transferBusy = true;
     this.updateFeedback();
     this.setTransferStatus(window.t("flow.exporting"));
-    const button = document.getElementById("mem-export") as HTMLButtonElement | null;
-    const format = (document.getElementById("mem-transfer-format") as HTMLSelectElement).value || "json";
+    const button = document.getElementById("mem-export")! as HTMLButtonElement | null;
+    const format = (document.getElementById("mem-transfer-format")! as HTMLSelectElement).value || "json";
     const selectedIds = Array.from(this.state.memory.selectedIds);
     if (button) button.disabled = true;
     try {
@@ -519,13 +520,13 @@ export class MemoryPage {
       return;
     }
     const format = file.name.toLowerCase().endsWith(".csv") ? "csv" : "json";
-    const duplicateStrategy = (document.getElementById("mem-import-duplicates") as HTMLSelectElement).value || "skip";
+    const duplicateStrategy = (document.getElementById("mem-import-duplicates")! as HTMLSelectElement).value || "skip";
     this._transferBusy = true;
     this.updateFeedback();
     this.setTransferStatus(window.t("flow.importReading", file.name));
     try {
       const content = await file.text();
-      const requestPayload = { format, content, duplicate_strategy: duplicateStrategy };
+      const requestPayload: any = { format, content, duplicate_strategy: duplicateStrategy };
       this.setTransferStatus(window.t("flow.importPreviewing", file.name));
       const preview = await this.api.post(
         "memories/import",
@@ -583,8 +584,8 @@ export class MemoryPage {
     }
   }
 
-  setTransferStatus(message: string, isError = false): void {
-    const feedback = document.getElementById("transfer-feedback");
+  setTransferStatus(message: string, isError: any = false): void {
+    const feedback: any = document.getElementById("transfer-feedback")!;
     if (!feedback) return;
     feedback.hidden = false;
     feedback.textContent = message;
@@ -597,11 +598,11 @@ export class MemoryPage {
     const fields: Record<string, string> = { keyword: "mem-keyword", session: "mem-session", status: "mem-status", type: "mem-type", sort: "mem-sort" };
     const defaults: Record<string, string> = { keyword: "", session: "", status: "all", type: "all", sort: "created_desc" };
     for (const [key, id] of Object.entries(fields)) {
-      const input = document.getElementById(id) as HTMLInputElement | HTMLSelectElement;
+      const input = document.getElementById(id)! as HTMLInputElement | HTMLSelectElement;
       if (reset) input.value = defaults[key];
       this.state.memory[key] = input.value.trim();
     }
-    this.state.memory.pageSize = Number((document.getElementById("mem-page-size") as HTMLSelectElement).value) || 20;
+    this.state.memory.pageSize = Number((document.getElementById("mem-page-size")! as HTMLSelectElement).value) || 20;
     this.state.memory.page = 1;
     if (defer) {
       this.state.memory.loading = true;
@@ -617,7 +618,7 @@ export class MemoryPage {
    * @param key - 记忆键（格式：m:id）
    */
   getItemByKey(key: string): MemoryRecord | undefined {
-    return this.state.memory.items.find(i => ("m:" + i.memory_id) === key);
+    return this.state.memory.items.find((i: any) => ("m:" + i.memory_id) === key);
   }
 
   /**
@@ -629,9 +630,9 @@ export class MemoryPage {
     const t = this.state.memory.total;
     const tp = Math.max(1, Math.ceil(t / ps));
 
-    const info = document.getElementById("mem-pagination-info");
-    const prev = document.getElementById("mem-prev") as HTMLButtonElement | null;
-    const next = document.getElementById("mem-next") as HTMLButtonElement | null;
+    const info: any = document.getElementById("mem-pagination-info")!;
+    const prev = document.getElementById("mem-prev")! as HTMLButtonElement | null;
+    const next = document.getElementById("mem-next")! as HTMLButtonElement | null;
     if (info) info.textContent = window.t("common.page", p, tp, t);
     const unavailable = Boolean(this.state.memory.loading || this.state.memory.error || this._bulkBusy || this._transferBusy);
     if (prev) prev.disabled = unavailable || p <= 1;
@@ -646,17 +647,17 @@ export class MemoryPage {
       this._appearanceObserver = new MutationObserver(() => {
         this._measuredRowHeight = null;
         this._visibleSlice = null;
-        if (document.getElementById("memories-scroll")?.clientWidth) this.scheduleVirtualRender();
+        if (document.getElementById("memories-scroll")!?.clientWidth) this.scheduleVirtualRender();
       });
       this._appearanceObserver.observe(document.documentElement, {
         attributes: true, attributeFilter: ["data-style", "data-theme"],
       });
     }
-    document.getElementById("memory-retry")?.addEventListener("click", () => this.fetch());
+    document.getElementById("memory-retry")!?.addEventListener("click", () => this.fetch());
     // 表格行点击事件
-    const tbody = document.getElementById("memories-body");
+    const tbody: any = document.getElementById("memories-body")!;
     if (tbody) {
-      tbody.addEventListener("click", (e) => {
+      tbody.addEventListener("click", (e: any) => {
         if (this.state.memory.loading || this.state.memory.error) return;
         const checkbox = (e.target as Element).closest(".memory-select") as HTMLInputElement | null;
         if (checkbox) {
@@ -676,24 +677,24 @@ export class MemoryPage {
       });
     }
 
-    (document.getElementById("mem-select-all") as HTMLInputElement).addEventListener("change", (e) => {
+    (document.getElementById("mem-select-all")! as HTMLInputElement).addEventListener("change", (e: any) => {
       this.toggleAllOnPage((e.target as HTMLInputElement).checked);
     });
 
-    (document.getElementById("mem-delete-selected") as HTMLButtonElement).addEventListener("click", () => {
+    (document.getElementById("mem-delete-selected")! as HTMLButtonElement).addEventListener("click", () => {
       this.deleteSelected();
     });
 
-    (document.getElementById("mem-batch-edit") as HTMLButtonElement).addEventListener("click", () => {
+    (document.getElementById("mem-batch-edit")! as HTMLButtonElement).addEventListener("click", () => {
       this.batchEdit();
     });
 
-    (document.getElementById("mem-export") as HTMLButtonElement).addEventListener("click", () => {
+    (document.getElementById("mem-export")! as HTMLButtonElement).addEventListener("click", () => {
       this.exportMemories();
     });
 
-    const importInput = document.getElementById("mem-import-file") as HTMLInputElement;
-    (document.getElementById("mem-import") as HTMLButtonElement).addEventListener("click", () => {
+    const importInput = document.getElementById("mem-import-file")! as HTMLInputElement;
+    (document.getElementById("mem-import")! as HTMLButtonElement).addEventListener("click", () => {
       importInput.value = "";
       importInput.click();
     });
@@ -701,34 +702,34 @@ export class MemoryPage {
       this.importFile(importInput.files && importInput.files[0]);
     });
 
-    const filters = document.getElementById("memory-filters");
-    filters.addEventListener("keydown", event => {
+    const filters: any = document.getElementById("memory-filters")!;
+    filters.addEventListener("keydown", (event: any) => {
       if ((event as KeyboardEvent & { isComposing?: boolean }).key === "Enter" && (event as KeyboardEvent & { isComposing?: boolean }).isComposing) event.preventDefault();
     });
-    filters.addEventListener("submit", event => {
+    filters.addEventListener("submit", (event: any) => {
       event.preventDefault();
 
       if (!(event as SubmitEvent & { isComposing?: boolean }).isComposing) this.applyFilters();
     });
     for (const id of ["mem-keyword", "mem-session"]) {
-      const input = document.getElementById(id);
-      input.addEventListener("input", event => {
+      const input: any = document.getElementById(id)!;
+      input.addEventListener("input", (event: any) => {
         if (!(event as InputEvent & { isComposing?: boolean }).isComposing) this.applyFilters({ defer: true });
       });
       input.addEventListener("compositionend", () => this.applyFilters({ defer: true }));
     }
     for (const id of ["mem-status", "mem-type", "mem-sort", "mem-page-size"]) {
-      document.getElementById(id).addEventListener("change", () => this.applyFilters());
+      document.getElementById(id)!.addEventListener("change", () => this.applyFilters());
     }
-    document.getElementById("mem-reset-filters").addEventListener("click", () => this.applyFilters({ reset: true }));
-    document.getElementById("mem-refresh").addEventListener("click", () => this.fetch());
-    document.getElementById("mem-clear-selection").addEventListener("click", () => {
+    document.getElementById("mem-reset-filters")!.addEventListener("click", () => this.applyFilters({ reset: true }));
+    document.getElementById("mem-refresh")!.addEventListener("click", () => this.fetch());
+    document.getElementById("mem-clear-selection")!.addEventListener("click", () => {
       this.state.memory.selectedIds.clear();
       this.syncVisibleSelection();
     });
 
     // 分页：上一页
-    document.getElementById("mem-prev").addEventListener("click", () => {
+    document.getElementById("mem-prev")!.addEventListener("click", () => {
       if (this.state.memory.page > 1) {
         this.state.memory.page--;
         this.fetch();
@@ -736,7 +737,7 @@ export class MemoryPage {
     });
 
     // 分页：下一页
-    document.getElementById("mem-next").addEventListener("click", () => {
+    document.getElementById("mem-next")!.addEventListener("click", () => {
       if (this.state.memory.hasMore) {
         this.state.memory.page++;
         this.fetch();
@@ -749,7 +750,7 @@ export class MemoryPage {
    * @param message - 提示消息
    * @param isError - 是否为错误
    */
-  showToast(message: string, isError = false): void {
+  showToast(message: string, isError: any = false): void {
     if (window.lmShowToast) {
       window.lmShowToast(message, isError);
     }

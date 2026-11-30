@@ -154,6 +154,12 @@ interface GraphBridge {
   lmSetGraphActive?: (active: boolean) => void;
 }
 
+interface Window {
+  lmSetGraphActive(active: boolean): void;
+  ensureGraphScene(): void;
+  setLanguage(lang: string, options?: { persist?: boolean; source?: string }): void;
+}
+
 /** lucide 图标替换功能的最小视图。 */
 interface LucideRuntime {
   createIcons(options?: Record<string, any>): void;

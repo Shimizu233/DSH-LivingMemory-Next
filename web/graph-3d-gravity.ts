@@ -81,7 +81,7 @@ export class MemoryGravity {
   /** 未被钉住、仍在运动的节点数；为 0 时主线程可以完全跳过物理。 */
   movingCount: number;
 
-  private _remainder = 0;
+  private _remainder: any = 0;
 
   constructor(graph: GravityGraph, layout: LayoutPayload) {
     const count = graph.nodes.length;
@@ -129,7 +129,7 @@ export class MemoryGravity {
       /* 轨道半径随树深衰减：越深的枝越贴着自己的父节点晃。
          软化长度取 0.6r，避免离心时加速度爆炸。 */
       const radius = extent * 0.009 / (1 + depths[i] * 0.2), softened = radius * 0.6;
-      const mass = roots.has(parent) ? 120 : (MASSES[graph.nodes[parent].type] || 10);
+      const mass = roots.has(parent) ? 120 : (MASSES[graph.nodes[parent].type!] || 10);
       this.softeningSquared[i] = softened * softened;
       /* 由“周期 45 秒 + 软化势”反推引力参数 μ。 */
       this.mu[i] = (2 * Math.PI / 45) ** 2 * (radius * radius + softened * softened) ** 1.5 * mass / 120;

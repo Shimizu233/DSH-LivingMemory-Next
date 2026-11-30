@@ -3,11 +3,11 @@
    供 graph-2d.js（主线程）与 graph-layout-worker.js（Web Worker）共用，
    通过 importScripts / 普通 script 标签加载，挂载到全局 GraphLayoutCore。
    ================================================================ */
-(function(global) {
+(function(global: any) {
   "use strict";
 
   /* ── 配置（与 graph-2d.js 的布局参数保持一致） ─────────────────── */
-  var CFG = {
+  var CFG: any = {
     NODE_RADIUS_MIN: 4,
     NODE_RADIUS_MAX: 10,
     NODE_RADIUS_BASE: 4,
@@ -20,9 +20,9 @@
     FORCE_MAX_SPEED: 15,
   };
 
-  function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)); }
+  function clamp(this: any, value: any, lo: any, hi: any) { return Math.min(hi, Math.max(lo, value)); }
 
-  function hashUnit(value, salt) {
+  function hashUnit(this: any, value: any, salt: any) {
     var str = String(value) + ":" + String(salt || 0);
     var h = 2166136261;
     for (var i = 0; i < str.length; i++) {
@@ -32,7 +32,7 @@
     return ((h >>> 0) % 100000) / 100000;
   }
 
-  function layoutRadius(node) {
+  function layoutRadius(this: any, node: any) {
     var w = clamp(Number(node.weight || 0), 0, 20);
     var mr = clamp(Number(node.memory_count || 0), 0, 15);
     var radius = CFG.NODE_RADIUS_BASE + Math.sqrt(w) * 0.75 + Math.sqrt(mr) * 0.4;
@@ -40,7 +40,7 @@
   }
 
 
-  function begin(nodes, edges, focusId) {
+  function begin(this: any, nodes: any, edges: any, focusId: any) {
     var self = this;
     this.positions = {};
     this.rings = {};
@@ -67,7 +67,7 @@
     var topology = global.GraphTopology.buildTopologySeed(nodes, edges);
     this._topology = topology;
     this.communities = topology.assignment;
-    var sim = nodes.map(function(nd, i) {
+    var sim = nodes.map(function(nd: any, i: any) {
       var seeded = topology.positions[nd.id] || { x: 0, y: 0, clusterX: 0, clusterY: 0 };
       nd.community = topology.assignment[nd.id] || 0;
       return {
@@ -85,11 +85,11 @@
     });
     this._sim = sim;
 
-    var indexById = {};
-    sim.forEach(function(s, i) { indexById[s.id] = i; });
+    var indexById: any = {};
+    sim.forEach(function(s: any, i: any) { indexById[s.id] = i; });
 
-    var simEdges = [];
-    edges.forEach(function(edge) {
+    var simEdges: any = [];
+    edges.forEach(function(edge: any) {
       var si = indexById[edge.source];
       var ti = indexById[edge.target];
       if (si == null || ti == null) return;
@@ -121,7 +121,7 @@
       : n > 100 ? 350
       : CFG.FORCE_ITERATIONS;
 
-    var repelPair = function(a, b, cooled, effectiveRange) {
+    var repelPair = function(a: any, b: any, cooled: any, effectiveRange: any) {
       var dx = a.x - b.x;
       var dy = a.y - b.y;
       var distSq = dx * dx + dy * dy;
@@ -154,7 +154,7 @@
     this._usedKeys = [];
   }
 
-  function runLayoutSteps(count) {
+  function runLayoutSteps(this: any, count: any) {
     if (this._done) return;
     var sim = this._sim;
     var simEdges = this._simEdges;
@@ -206,7 +206,7 @@
         }
       }
 
-      simEdges.forEach(function(edge) {
+      simEdges.forEach(function(edge: any) {
         var s = sim[edge.source];
         var t = sim[edge.target];
         var dx = t.x - s.x;
@@ -243,7 +243,7 @@
         sn.vy -= sn.y * gravity * (largeGraph ? 0.015 : 0.12);
       }
 
-      sim.forEach(function(sn) {
+      sim.forEach(function(sn: any) {
         sn.vx *= CFG.FORCE_DAMPING;
         sn.vy *= CFG.FORCE_DAMPING;
         var speed = Math.sqrt(sn.vx * sn.vx + sn.vy * sn.vy);
@@ -259,7 +259,7 @@
     if (this._step >= iterations) this.end();
   }
 
-  function end() {
+  function end(this: any) {
     if (this._done) return;
     this._done = true;
     var self = this;
@@ -268,8 +268,8 @@
     var topology = this._topology;
 
     if (largeGraph) {
-      var communityStats = {};
-      sim.forEach(function(sn) {
+      var communityStats: any = {};
+      sim.forEach(function(sn: any) {
         if (!communityStats[sn.community]) {
           communityStats[sn.community] = { x: 0, y: 0, count: 0 };
         }
@@ -277,7 +277,7 @@
         communityStats[sn.community].y += sn.y;
         communityStats[sn.community].count += 1;
       });
-      sim.forEach(function(sn) {
+      sim.forEach(function(sn: any) {
         var stats = communityStats[sn.community];
         var center = topology.centers[sn.community];
         if (!stats || !center || !stats.count) return;
@@ -286,27 +286,27 @@
       });
     }
 
-    sim.forEach(function(sn) {
+    sim.forEach(function(sn: any) {
       self.rings[sn.id] = sn.isFocus ? 0 : 1;
       self.positions[sn.id] = { tx: sn.x, ty: sn.y };
     });
   }
 
-  function compute(nodes, edges, focusId) {
+  function compute(this: any, nodes: any, edges: any, focusId: any) {
     this.begin(nodes, edges, focusId);
     if (!this._done) this.runLayoutSteps(this._iterations);
   }
 
-  function getTarget(nodeId) {
+  function getTarget(this: any, nodeId: any) {
     var p = this.positions[nodeId];
     return p || { tx: 0, ty: 0 };
   }
 
-  function getRing(nodeId) {
+  function getRing(this: any, nodeId: any) {
     return this.rings[nodeId] != null ? this.rings[nodeId] : 1;
   }
 
-  function createForceLayout() {
+  function createForceLayout(this: any): any {
     return {
       centerId: null,
       positions: {},

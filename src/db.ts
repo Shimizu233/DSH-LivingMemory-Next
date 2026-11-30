@@ -38,7 +38,7 @@ const FTS_BACKFILL_BATCH = 500;
 // 只匹配单个 BMP 码点，保证 JS 与 SQLite 对「字」的计数口径一致（都是 UTF-16 码元）。
 const CJK_RUN_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/g;
 
-const DDL = [
+const DDL: any = [
   // ── 记忆原子 ───────────────────────────────────────────────
   `CREATE TABLE IF NOT EXISTS memories (
      id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -191,7 +191,7 @@ const DDL = [
 
 // 图索引类 DDL 单独一段：全部 IF NOT EXISTS，旧库上重复执行安全，
 // 顺序上放在 FTS 回填之前，便于任何一次打开都幂等补齐。
-const GRAPH_INDEX_DDL = [
+const GRAPH_INDEX_DDL: any = [
   // 图入口 -> 边的反查（按 edge_id 清理孤儿/级联查询用）
   'CREATE INDEX IF NOT EXISTS idx_graph_entries_edge_id ON graph_entries(edge_id)',
   // 边按 memory 批量删除 + 语义合并查找
@@ -218,8 +218,8 @@ function nowSec() {
  *            transaction: <T>(fn: () => T) => T,
  *            graphFtsVersion: () => number}}
  */
-function openDb(dbPath) {
-  let db = null;
+function openDb(dbPath: any) {
+  let db: any = null;
   try {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     db = new DatabaseSync(dbPath);
@@ -230,7 +230,7 @@ function openDb(dbPath) {
     // O22：临时表/排序结果放内存，避免 /tmp 或 %TEMP% 写盘抖动与配额问题
     db.exec('PRAGMA temp_store = MEMORY');
     ensureSchema(db);
-  } catch (e) {
+  } catch (e: any) {
     closeQuietly(db);
     throw wrapOpenError(dbPath, e);
   }
@@ -238,13 +238,13 @@ function openDb(dbPath) {
     db,
     path: dbPath,
     close: () => closeQuietly(db),
-    transaction: (fn) => transaction(db, fn),
+    transaction: (fn: any) => transaction(db, fn),
     graphFtsVersion: () => graphFtsVersion(db),
   };
 }
 
 /** 关闭连接；关闭本身失败不覆盖原始错误（R01 的「尽力关闭」）。 */
-function closeQuietly(db) {
+function closeQuietly(db: any) {
   if (!db) return;
   try {
     if (typeof db.isOpen === 'boolean' && !db.isOpen) return;
@@ -258,7 +258,7 @@ function closeQuietly(db) {
  * @param {any} cause
  * @returns {Error & {dbPath: string, phase: string, cause?: any}}
  */
-function wrapOpenError(dbPath, cause) {
+function wrapOpenError(dbPath: any, cause: any) {
   const message = String(cause?.message || cause || 'unknown error');
   const phase = /unable to open database file|cannot open database/i.test(message)
     ? 'open'
@@ -273,7 +273,7 @@ function wrapOpenError(dbPath, cause) {
   return failure;
 }
 
-function ensureSchema(db) {
+function ensureSchema(db: any) {
   for (const stmt of DDL) db.exec(stmt);
   migrateSchema(db);
 }
@@ -285,7 +285,7 @@ function ensureSchema(db) {
  * graph_entries.content 完全重建）之外不删任何业务行；memories / graph_nodes /
  * graph_edges / graph_entries / messages 一律原样保留。
  */
-function migrateSchema(db) {
+function migrateSchema(db: any) {
   for (const stmt of GRAPH_INDEX_DDL) db.exec(stmt);
 
   const stampCreated = !readMeta(db, 'schema_version');
@@ -297,18 +297,18 @@ function migrateSchema(db) {
   sweepLegacyOrphansOnce(db);
 }
 
-function readMeta(db, key) {
+function readMeta(db: any, key: any) {
   const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key);
   return row ? String(row.value ?? '') : null;
 }
 
-function writeMeta(db, key, value) {
+function writeMeta(db: any, key: any, value: any) {
   db.prepare('INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
     .run(key, String(value));
 }
 
 /** 当前库的图入口 FTS 词元格式版本（0 = 旧格式或未标记）。 */
-function graphFtsVersion(db) {
+function graphFtsVersion(db: any) {
   return Number(readMeta(db, GRAPH_FTS_VERSION_KEY) || 0) || 0;
 }
 
@@ -325,10 +325,10 @@ function graphFtsVersion(db) {
  * @param {string} value
  * @returns {string} 空格分隔、去重的词元串（可直接喂 unicode61）
  */
-function tokenizeCjkText(value) {
+function tokenizeCjkText(value: any) {
   const text = String(value ?? '');
   if (!text) return '';
-  const tokens = [];
+  const tokens: any = [];
   for (const match of text.matchAll(CJK_RUN_RE)) {
     const run = match[0];
     // 先二字组再单字：词元总数不变（最后去重），只是让更有区分度的二字组排在
@@ -355,7 +355,7 @@ function tokenizeCjkText(value) {
  * 整体回滚、版本标记不会前进，下次打开自动重试 —— 幂等：已是新格式且行数齐全的
  * 库不写任何一个字节。
  */
-function ensureGraphEntryFts(db) {
+function ensureGraphEntryFts(db: any) {
   const current = graphFtsVersion(db);
   if (current >= GRAPH_FTS_VERSION && !graphEntryFtsHasGaps(db)) return false;
 
@@ -373,24 +373,24 @@ function ensureGraphEntryFts(db) {
   return true;
 }
 
-function graphEntryFtsHasGaps(db) {
+function graphEntryFtsHasGaps(db: any) {
   const row = db.prepare(`SELECT
       (SELECT COUNT(*) FROM graph_entries) AS entries,
       (SELECT COUNT(*) FROM graph_entries_fts) AS fts_rows`).get();
   return Number(row.fts_rows || 0) < Number(row.entries || 0);
 }
 
-function missingEntryIds(db) {
+function missingEntryIds(db: any) {
   return db.prepare(`SELECT ge.id, ge.content FROM graph_entries ge
       WHERE ge.id NOT IN (SELECT DISTINCT entry_id FROM graph_entries_fts)
-      ORDER BY ge.id`).all().map((row) => ({ id: Number(row.id), content: row.content }));
+      ORDER BY ge.id`).all().map((row: any) => ({ id: Number(row.id), content: row.content }));
 }
 
 /**
  * 逐批把条目正文写成 bigram 词元。`rows === null` 表示全表回填。
  * 用主键游标分页，避免 OFFSET 在大表上的线性代价。
  */
-function backfillGraphEntryFts(db, rows) {
+function backfillGraphEntryFts(db: any, rows: any) {
   const insert = db.prepare('INSERT INTO graph_entries_fts(content, entry_id) VALUES (?, ?)');
   if (rows) {
     for (const row of rows) insert.run(tokenizeCjkText(row.content), row.id);
@@ -413,7 +413,7 @@ function backfillGraphEntryFts(db, rows) {
  * 升级时做一次**有界**清扫并打标记，之后孤儿清理只发生在写路径的局部范围里。
  * 只删「既没有边引用、也没有条目引用」的节点 —— 有引用的节点一个都不动。
  */
-function sweepLegacyOrphansOnce(db) {
+function sweepLegacyOrphansOnce(db: any) {
   if (readMeta(db, 'graph_orphan_sweep_version')) return;
   transaction(db, () => {
     db.prepare(`DELETE FROM graph_nodes
@@ -438,7 +438,7 @@ function sweepLegacyOrphansOnce(db) {
  * @param {() => T} fn
  * @returns {T}
  */
-function transaction(db, fn) {
+function transaction(db: any, fn: any) {
   const nested = Boolean(db.isTransaction);
   const savepoint = `lm_sp_${crypto.randomBytes(6).toString('hex')}`;
   db.exec(nested ? `SAVEPOINT ${savepoint}` : 'BEGIN IMMEDIATE');
@@ -446,7 +446,7 @@ function transaction(db, fn) {
     const result = fn();
     db.exec(nested ? `RELEASE ${savepoint}` : 'COMMIT');
     return result;
-  } catch (e) {
+  } catch (e: any) {
     try {
       db.exec(nested ? `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}` : 'ROLLBACK');
     } catch { /* 回滚失败（连接已坏）时保留原始错误 */ }
@@ -462,7 +462,7 @@ function transaction(db, fn) {
  * @param {Record<string, any>} m
  * @returns {number} new id
  */
-function insertMemory(db, m) {
+function insertMemory(db: any, m: any) {
   const t = nowSec();
   const stmt = db.prepare(`INSERT INTO memories
     (atom_type, content, content_tokens, entities, importance, confidence, decay_type, base_ttl_days,
@@ -499,16 +499,16 @@ function insertMemory(db, m) {
   return id;
 }
 
-function syncFts(db, memoryId, tokens) {
+function syncFts(db: any, memoryId: any, tokens: any) {
   db.prepare('DELETE FROM memories_fts WHERE memory_id = ?').run(memoryId);
   if (tokens) db.prepare('INSERT INTO memories_fts(content_tokens, memory_id) VALUES(?, ?)').run(tokens, memoryId);
 }
 
 /** 更新元数据 + 重建 FTS（只在 content 变化时传 contentTokens）。 */
-function updateMemory(db, id, patch = {}) {
-  const cols = [];
-  const vals = [];
-  const map = {
+function updateMemory(db: any, id: any, patch: any = {}) {
+  const cols: any = [];
+  const vals: any = [];
+  const map: any = {
     atom_type: 'atom_type', content: 'content', content_tokens: 'content_tokens', entities: 'entities',
     importance: 'importance',
     confidence: 'confidence', decay_type: 'decay_type', base_ttl_days: 'base_ttl_days',
@@ -531,23 +531,23 @@ function updateMemory(db, id, patch = {}) {
   if ('content_tokens' in patch) syncFts(db, id, patch.content_tokens || '');
 }
 
-function deleteMemory(db, id) {
+function deleteMemory(db: any, id: any) {
   db.prepare('DELETE FROM memories_fts WHERE memory_id = ?').run(id);
   db.prepare('DELETE FROM memories WHERE id = ?').run(id);
 }
 
-function getMemory(db, id) {
+function getMemory(db: any, id: any) {
   const row = db.prepare('SELECT * FROM memories WHERE id = ?').get(id);
   return row ? hydrate(row) : null;
 }
 
-function hydrate(row) {
+function hydrate(row: any) {
   if (!row) return null;
-  let entities = [];
-  let meta = {};
+  let entities: any = [];
+  let meta: any = {};
   try { entities = JSON.parse(row.entities || '[]'); } catch { /* ignore */ }
   try { meta = JSON.parse(row.meta || '{}'); } catch { /* ignore */ }
-  return { ...row, atom_type: atom.normalizeAtomType(row.atom_type, { warn: (message) => process.emitWarning(message) }), entities, meta };
+  return { ...row, atom_type: atom.normalizeAtomType(row.atom_type, { warn: (message: any) => process.emitWarning(message) }), entities, meta };
 }
 
 /**
@@ -556,19 +556,19 @@ function hydrate(row) {
  * @param {string} ftsQuery
  * @param {number} limit
  */
-function searchFts(db, ftsQuery, limit = 30) {
+function searchFts(db: any, ftsQuery: any, limit: any = 30) {
   if (!ftsQuery) return [];
   const rows = db.prepare(`SELECT memory_id AS id, bm25(memories_fts) AS b
                            FROM memories_fts WHERE memories_fts MATCH ?
                            ORDER BY b LIMIT ?`).all(ftsQuery, limit);
   // bm25 越小越相关（负值）；映射到 (0,1]
-  return rows.map((r) => ({ id: Number(r.id), score: 1 / (1 + Math.max(0, -Number(r.b))) }))
-    .map((r) => ({ id: r.id, score: Math.min(1, 0.5 + r.score / 2) }));
+  return rows.map((r: any) => ({ id: Number(r.id), score: 1 / (1 + Math.max(0, -Number(r.b))) }))
+    .map((r: any) => ({ id: r.id, score: Math.min(1, 0.5 + r.score / 2) }));
 }
 
-function listMemories(db, { status, atomType, sessionId, limit = 50, offset = 0, order = 'updated_at DESC' }: any = {}) {
-  const where = [];
-  const args = [];
+function listMemories(db: any, { status, atomType, sessionId, limit = 50, offset = 0, order = 'updated_at DESC' }: any = {}) {
+  const where: any = [];
+  const args: any = [];
   if (status) { where.push('status = ?'); args.push(status); }
   if (atomType) { where.push('atom_type = ?'); args.push(atomType); }
   if (sessionId) { where.push('session_id = ?'); args.push(sessionId); }
@@ -577,16 +577,16 @@ function listMemories(db, { status, atomType, sessionId, limit = 50, offset = 0,
   return db.prepare(sql).all(...args, limit, offset).map(hydrate);
 }
 
-function countMemories(db, { status, atomType }: any = {}) {
-  const where = [];
-  const args = [];
+function countMemories(db: any, { status, atomType }: any = {}) {
+  const where: any = [];
+  const args: any = [];
   if (status) { where.push('status = ?'); args.push(status); }
   if (atomType) { where.push('atom_type = ?'); args.push(atomType); }
   const sql = `SELECT COUNT(*) AS c FROM memories ${where.length ? 'WHERE ' + where.join(' AND ') : ''}`;
   return Number(db.prepare(sql).get(...args).c || 0);
 }
 
-function stats(db) {
+function stats(db: any) {
   const t = nowSec();
   const byStatus = db.prepare('SELECT status, COUNT(*) AS c FROM memories GROUP BY status').all();
   const byType = db.prepare('SELECT atom_type, COUNT(*) AS c FROM memories GROUP BY atom_type').all();
@@ -604,8 +604,8 @@ function stats(db) {
     total: Number(totals.total || 0),
     active: Number(totals.active || 0),
     last24h: Number(totals.last24h || 0),
-    byStatus: Object.fromEntries(byStatus.map((r) => [r.status, Number(r.c)])),
-    byType: Object.fromEntries(Object.entries(byType.reduce((acc, row) => {
+    byStatus: Object.fromEntries(byStatus.map((r: any) => [r.status, Number(r.c)])),
+    byType: Object.fromEntries(Object.entries(byType.reduce((acc: any, row: any) => {
       const type = atom.normalizeAtomType(row.atom_type);
       acc[type] = (acc[type] || 0) + Number(row.c);
       return acc;
@@ -621,7 +621,7 @@ function stats(db) {
 
 // ── 原始对话 ───────────────────────────────────────────────
 
-function ensureSession(db, sessionId, meta: any = {}) {
+function ensureSession(db: any, sessionId: any, meta: any = {}) {
   const t = nowSec();
   const existing = db.prepare('SELECT session_id FROM sessions WHERE session_id = ?').get(sessionId);
   if (existing) {
@@ -633,7 +633,7 @@ function ensureSession(db, sessionId, meta: any = {}) {
     .run(sessionId, meta.platform || 'dsh', meta.cwd || null, t, t, JSON.stringify(meta || {}));
 }
 
-function appendMessage(db, msg) {
+function appendMessage(db: any, msg: any) {
   const t = num(msg.timestamp, nowSec());
   ensureSession(db, msg.session_id, msg.sessionMeta || {});
   db.prepare(`INSERT INTO messages(session_id, role, content, sender_id, sender_name, timestamp, metadata, extracted)
@@ -645,23 +645,23 @@ function appendMessage(db, msg) {
 }
 
 /** 取该会话尚未抽取的消息（按时间正序）。 */
-function pendingMessages(db, sessionId, limit = 200) {
+function pendingMessages(db: any, sessionId: any, limit: any = 200) {
   return db.prepare(`SELECT * FROM messages WHERE session_id = ? AND extracted = 0
                      ORDER BY timestamp ASC, id ASC LIMIT ?`).all(sessionId, limit);
 }
 
-function markExtracted(db, ids) {
+function markExtracted(db: any, ids: any) {
   if (!ids.length) return;
   const stmt = db.prepare('UPDATE messages SET extracted = 1 WHERE id = ?');
   for (const id of ids) stmt.run(id);
 }
 
-function recentMessages(db, sessionId, limit = 40) {
+function recentMessages(db: any, sessionId: any, limit: any = 40) {
   return db.prepare(`SELECT * FROM messages WHERE session_id = ? ORDER BY timestamp DESC, id DESC LIMIT ?`)
     .all(sessionId, limit).reverse();
 }
 
-function num(v, dflt) {
+function num(v: any, dflt: any) {
   const n = Number(v);
   return Number.isFinite(n) ? n : dflt;
 }

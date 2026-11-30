@@ -100,9 +100,9 @@ export class PromptPage {
    * 渲染页面级请求反馈
    */
   updateFeedback(): void {
-    const feedback = document.getElementById("prompt-feedback");
-    const message = document.getElementById("prompt-feedback-message");
-    const retry = document.getElementById("prompt-retry");
+    const feedback: any = document.getElementById("prompt-feedback")!;
+    const message: any = document.getElementById("prompt-feedback-message")!;
+    const retry: any = document.getElementById("prompt-retry")!;
     const error = this.state._promptError || "";
     if (feedback) feedback.hidden = !error;
     if (message) message.textContent = error;
@@ -113,7 +113,7 @@ export class PromptPage {
    * 渲染主页面
    */
   render(): void {
-    const container = document.getElementById("prompt-content");
+    const container: any = document.getElementById("prompt-content")!;
     if (!container) return;
 
     if (!this.prompts.length) {
@@ -124,7 +124,7 @@ export class PromptPage {
 
     // 按分类分组
     const grouped: Record<string, PromptEntry[]> = {};
-    this.prompts.forEach((p) => {
+    this.prompts.forEach((p: any) => {
       const cat = p.category || "other";
       if (!grouped[cat]) grouped[cat] = [];
       grouped[cat].push(p);
@@ -133,7 +133,7 @@ export class PromptPage {
     let html = "";
 
     for (const [catId, prompts] of Object.entries(grouped)) {
-      const catInfo = this.categories.find((c) => c.id === catId) || ({} as PromptCategory);
+      const catInfo = this.categories.find((c: any) => c.id === catId) || ({} as PromptCategory);
       const catName = this._pickLang(catInfo.name, catInfo.name_en) || catId;
       // 中文界面附英文副标题，其他语言只显示当前语言名称
       const catNameAlt =
@@ -157,7 +157,7 @@ export class PromptPage {
       html += "</div>";
 
       html += '<div class="prompt-list">';
-      prompts.forEach((p) => {
+      prompts.forEach((p: any) => {
         const customBadge = p.is_custom
           ? ' <span class="badge badge-custom">' +
             window.t("prompt.customized") +
@@ -170,7 +170,7 @@ export class PromptPage {
               '">JSON</span>'
             : "";
         const varList = (p.variables || [])
-          .map((v) => '<code>' + esc(v) + "</code>")
+          .map((v: any) => '<code>' + esc(v) + "</code>")
           .join(" ");
         const descText = this._pickLang(p.description, p.description_en);
 
@@ -223,10 +223,10 @@ export class PromptPage {
     if (window.lmHydrateIcons) window.lmHydrateIcons();
 
     // 绑定编辑按钮事件
-    container.querySelectorAll(".prompt-edit-btn").forEach((btn) => {
+    container.querySelectorAll(".prompt-edit-btn").forEach((btn: any) => {
       btn.addEventListener("click", () => {
         const id = (btn as HTMLElement).dataset.id;
-        this.openEditor(id);
+        this.openEditor(id!);
       });
     });
   }
@@ -238,7 +238,7 @@ export class PromptPage {
   async openEditor(promptId: string): Promise<void> {
     const generation = ++this._editorGeneration;
     if (!await this.canLeave() || generation !== this._editorGeneration) return;
-    const prompt = this.prompts.find((p) => p.id === promptId);
+    const prompt = this.prompts.find((p: any) => p.id === promptId);
     if (!prompt) return;
 
     this._opening = true;
@@ -249,20 +249,20 @@ export class PromptPage {
       this.editingId = promptId;
       this.editContent = detail.content || "";
 
-      const editorEl = document.getElementById("prompt-editor");
+      const editorEl: any = document.getElementById("prompt-editor")!;
       if (!editorEl) return;
 
-      document.getElementById("prompt-editor-title").textContent =
+      document.getElementById("prompt-editor-title")!.textContent =
         this._pickLang(prompt.name, prompt.name_en) || prompt.id;
-      (document.getElementById("prompt-editor-textarea") as HTMLTextAreaElement).value =
+      (document.getElementById("prompt-editor-textarea")! as HTMLTextAreaElement).value =
         this.editContent;
       const variables = detail.variables || [];
-      document.getElementById("prompt-editor-vars").innerHTML = variables
-        .map((v) => '<code class="prompt-var-tag">' + esc(v) + "</code>")
+      document.getElementById("prompt-editor-vars")!.innerHTML = variables
+        .map((v: any) => '<code class="prompt-var-tag">' + esc(v) + "</code>")
         .join(" ");
-      const varsRow = document.getElementById("prompt-editor-vars-row");
+      const varsRow: any = document.getElementById("prompt-editor-vars-row")!;
       if (varsRow) varsRow.hidden = variables.length === 0;
-      document.getElementById("prompt-editor-status").textContent = detail
+      document.getElementById("prompt-editor-status")!.textContent = detail
         .is_custom
         ? " " + window.t("prompt.customizedStatus")
         : " " + window.t("prompt.defaultStatus");
@@ -270,17 +270,17 @@ export class PromptPage {
       editorEl.classList.remove("hidden");
 
       // 绑定按钮事件
-      const saveBtn = document.getElementById("prompt-save-btn") as HTMLButtonElement;
-      const resetBtn = document.getElementById("prompt-reset-btn") as HTMLButtonElement;
-      const cancelBtn = document.getElementById("prompt-cancel-btn") as HTMLButtonElement;
-      const textarea = document.getElementById("prompt-editor-textarea") as HTMLTextAreaElement;
+      const saveBtn = document.getElementById("prompt-save-btn")! as HTMLButtonElement;
+      const resetBtn = document.getElementById("prompt-reset-btn")! as HTMLButtonElement;
+      const cancelBtn = document.getElementById("prompt-cancel-btn")! as HTMLButtonElement;
+      const textarea = document.getElementById("prompt-editor-textarea")! as HTMLTextAreaElement;
 
       const newSaveBtn = saveBtn.cloneNode(true) as HTMLButtonElement;
       const newResetBtn = resetBtn.cloneNode(true) as HTMLButtonElement;
       const newCancelBtn = cancelBtn.cloneNode(true) as HTMLButtonElement;
-      saveBtn.parentNode.replaceChild(newSaveBtn, saveBtn);
-      resetBtn.parentNode.replaceChild(newResetBtn, resetBtn);
-      cancelBtn.parentNode.replaceChild(newCancelBtn, cancelBtn);
+      saveBtn.parentNode!.replaceChild(newSaveBtn, saveBtn);
+      resetBtn.parentNode!.replaceChild(newResetBtn, resetBtn);
+      cancelBtn.parentNode!.replaceChild(newCancelBtn, cancelBtn);
 
       newSaveBtn.addEventListener("click", () => this.savePrompt());
       /* 未自定义时"载入默认内容"与当前内容一致，是空操作 */
@@ -299,7 +299,7 @@ export class PromptPage {
           this._resetMode = false;
         }
         const modified = textarea.value !== this.editContent;
-        const currentSaveBtn = document.getElementById("prompt-save-btn") as HTMLButtonElement | null;
+        const currentSaveBtn = document.getElementById("prompt-save-btn")! as HTMLButtonElement | null;
         if (currentSaveBtn) currentSaveBtn.disabled = this._busy || !modified;
       };
       textarea.addEventListener("input", this._textareaInputHandler);
@@ -325,7 +325,7 @@ export class PromptPage {
    */
   async savePrompt(): Promise<void> {
     if (this._busy || !this.editingId || !this.hasUnsavedChanges()) return;
-    const textarea = document.getElementById("prompt-editor-textarea") as HTMLTextAreaElement | null;
+    const textarea = document.getElementById("prompt-editor-textarea")! as HTMLTextAreaElement | null;
     if (!textarea) return;
     const content = textarea.value;
 
@@ -376,14 +376,14 @@ export class PromptPage {
         id: promptId,
       });
       const newContent = result.content || "";
-      const textarea = document.getElementById("prompt-editor-textarea") as HTMLTextAreaElement | null;
+      const textarea = document.getElementById("prompt-editor-textarea")! as HTMLTextAreaElement | null;
       if (textarea) {
         textarea.value = newContent;
       }
       this._resetMode = true;
-      const saveBtn = document.getElementById("prompt-save-btn") as HTMLButtonElement | null;
+      const saveBtn = document.getElementById("prompt-save-btn")! as HTMLButtonElement | null;
       if (saveBtn) saveBtn.disabled = false;
-      const statusEl = document.getElementById("prompt-editor-status");
+      const statusEl: any = document.getElementById("prompt-editor-status")!;
       if (statusEl)
         statusEl.textContent = " " + window.t("prompt.defaultFilledStatus");
     } catch (e: any) {
@@ -402,7 +402,7 @@ export class PromptPage {
     if (!force && !await this.canLeave()) return false;
     this._editorGeneration++;
     this._opening = false;
-    const editorEl = document.getElementById("prompt-editor");
+    const editorEl: any = document.getElementById("prompt-editor")!;
     if (editorEl) editorEl.classList.add("hidden");
     this.editingId = null;
     this.editContent = null;
@@ -412,7 +412,7 @@ export class PromptPage {
 
   hasUnsavedChanges(): boolean {
     if (!this.editingId) return false;
-    return this._resetMode || (document.getElementById("prompt-editor-textarea") as HTMLTextAreaElement).value !== this.editContent;
+    return this._resetMode || (document.getElementById("prompt-editor-textarea")! as HTMLTextAreaElement).value !== this.editContent;
   }
 
   async canLeave(): Promise<boolean> {
@@ -424,16 +424,16 @@ export class PromptPage {
   }
 
   updateEditorControls(): void {
-    const feedback = document.getElementById("prompt-editor-feedback");
+    const feedback: any = document.getElementById("prompt-editor-feedback")!;
     if (feedback) {
       feedback.hidden = !this._busy && !this._opening;
       feedback.textContent = (this._busy || this._opening) ? window.t("flow.working") : "";
     }
-    const editor = document.getElementById("prompt-editor");
+    const editor: any = document.getElementById("prompt-editor")!;
     if (editor) editor.inert = Boolean(this._busy || this._opening);
-    const save = document.getElementById("prompt-save-btn") as HTMLButtonElement | null;
+    const save = document.getElementById("prompt-save-btn")! as HTMLButtonElement | null;
     if (save) save.disabled = this._busy || !this.hasUnsavedChanges();
-    const reset = document.getElementById("prompt-reset-btn") as HTMLButtonElement | null;
+    const reset = document.getElementById("prompt-reset-btn")! as HTMLButtonElement | null;
     if (reset) reset.disabled = Boolean(this._busy);
   }
 
@@ -442,8 +442,8 @@ export class PromptPage {
    */
   refreshEditorTitle(): void {
     if (!this.editingId) return;
-    const prompt = this.prompts.find((p) => p.id === this.editingId);
-    const titleEl = document.getElementById("prompt-editor-title");
+    const prompt = this.prompts.find((p: any) => p.id === this.editingId);
+    const titleEl: any = document.getElementById("prompt-editor-title")!;
     if (prompt && titleEl) {
       titleEl.textContent = this._pickLang(prompt.name, prompt.name_en) || prompt.id;
     }
@@ -454,7 +454,7 @@ export class PromptPage {
    * @param message - 提示消息
    * @param isError - 是否为错误
    */
-  showToast(message: string, isError = false): void {
+  showToast(message: string, isError: any = false): void {
     if (window.lmShowToast) {
       window.lmShowToast(message, isError);
     }

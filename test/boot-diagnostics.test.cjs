@@ -25,7 +25,7 @@ test('verify-boot 通过 DSH_INSTALL_DIR 定位 bin.js', () => {
 
 test('activation 日志区分 dashboardConfig 与 dashboardMounted，并记录实际挂载', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'index.ts'), 'utf8');
-  assert.match(source, /let dashboardMounted = null/);
+  assert.match(source, /let dashboardMounted(?:: any)? = null/);
   assert.match(source, /dashboardMounted = true/);
   assert.match(source, /dashboardConfig: cfg\.dashboard/);
   assert.match(source, /event: 'dashboard-mounted'/);

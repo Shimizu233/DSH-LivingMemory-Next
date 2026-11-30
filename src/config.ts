@@ -22,7 +22,8 @@ const DEFAULT_DATA_DIR = path.join(HOME, '.dsh', 'dsh-livingmemory');
  * @typedef {Record<string, ConfigValue>} ResolvedConfig
  */
 
-/** 环境变量映射里声明的值类型。 @typedef {StringConstructor|NumberConstructor|BooleanConstructor} ConfigKind */
+/** 环境变量映射里声明的值类型。 */
+type ConfigKind = StringConstructor | NumberConstructor | BooleanConstructor;
 
 // `Object.freeze({...})` 会保留字面量推断，因此先绑定显式类型，再冻结配置表。
 const DEFAULTS_RAW = /** @type {Readonly<Record<string, ConfigValue>>} */ ({
@@ -111,9 +112,9 @@ const DEFAULTS_RAW = /** @type {Readonly<Record<string, ConfigValue>>} */ ({
   role: 'host',
 });
 
-const DEFAULTS = Object.freeze(DEFAULTS_RAW);
+const DEFAULTS: Record<string, any> = Object.freeze(DEFAULTS_RAW);
 
-function boolOf(v, fallback) {
+function boolOf(v: any, fallback: any) {
   if (v === undefined || v === null || v === '') return fallback;
   if (typeof v === 'boolean') return v;
   const s = String(v).trim().toLowerCase();
@@ -122,14 +123,14 @@ function boolOf(v, fallback) {
   return fallback;
 }
 
-function numOf(v, fallback) {
+function numOf(v: any, fallback: any) {
   if (v === undefined || v === null || v === '') return fallback;
   const n = Number(v);
   return Number.isFinite(n) ? n : fallback;
 }
 
 /** Cordis volatile 字段在 Host 侧是带 get() 的访问器；普通字段原样返回。 */
-function configValue(value) {
+function configValue(value: any) {
   if (value && typeof value === 'object' && typeof value.get === 'function') {
     try { return value.get(); } catch { return undefined; }
   }
@@ -137,7 +138,7 @@ function configValue(value) {
 }
 
 /** 值类型只用来选 boolOf / numOf / String 中的一个转换器。 */
-const ENV_MAP = /** @type {Readonly<Record<string, readonly [string, ConfigKind]>>} */ ({
+const ENV_MAP: Readonly<Record<string, readonly [string, ConfigKind]>> = /** @type {Readonly<Record<string, readonly [string, ConfigKind]>>} */ ({
   LM_DB_PATH: ['dbPath', String],
   LM_DATA_DIR: ['dataDir', String],
   LM_AUTORECALL: ['autoRecall', Boolean],
@@ -171,8 +172,8 @@ const ENV_MAP = /** @type {Readonly<Record<string, readonly [string, ConfigKind]
  * @param {Record<string, unknown>} raw - DSH 传入的插件 config
  * @returns {ResolvedConfig}
  */
-function resolveConfig(raw = {}) {
-  const unwrapped = Object.fromEntries(Object.entries(raw || {}).map(([key, value]) => [key, configValue(value)]));
+function resolveConfig(raw: any = {}) {
+  const unwrapped = Object.fromEntries(Object.entries(raw || {}).map(([key, value]: any) => [key, configValue(value)]));
   /** @type {ResolvedConfig} */
   const cfg = /** @type {ResolvedConfig} */ ({ ...DEFAULTS, ...unwrapped });
   for (const env of Object.keys(ENV_MAP)) {
@@ -201,8 +202,8 @@ function resolveConfig(raw = {}) {
 }
 
 /** doctor 专用：只报告非法环境变量，不阻止 DSH 启动，也不输出密钥值。 */
-function diagnoseEnvironment(env = process.env) {
-  const issues = [];
+function diagnoseEnvironment(env: any = process.env) {
+  const issues: any = [];
   for (const [name, [key, kind]] of Object.entries(ENV_MAP)) {
     const value = env[name];
     if (value === undefined || value === '') continue;

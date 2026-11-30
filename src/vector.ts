@@ -1,7 +1,7 @@
 'use strict';
 
 /** 返回合法向量，否则明确拒绝；维度变化不能静默变成 cosine=0 或污染旧库。 */
-function assertEmbeddingDimension(vectors, expectedDim) {
+function assertEmbeddingDimension(vectors: any, expectedDim: any) {
   const expected = Number(expectedDim);
   if (!Number.isInteger(expected) || expected <= 0) return vectors;
   const list = Array.isArray(vectors) ? vectors : [];

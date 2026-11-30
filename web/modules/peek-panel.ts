@@ -24,7 +24,7 @@ interface ConfirmDialogOptions {
 
 // Cached details use the UI's 0-10 scale; converting a low display score again
 // would turn 1/10 into 10/10 during rendering or an otherwise unchanged save.
-function detailImportance(detail: MemoryDetail): number {
+function detailImportance(this: any, detail: MemoryDetail): number {
   if (detail.importance_scale !== "display") return normalizeImportance(detail.importance);
   const value = Number(detail.importance);
   return Number.isFinite(value) ? Math.min(10, Math.max(0, value)) : 5;
@@ -60,8 +60,8 @@ export class PeekPanel {
    * @param isWide - 是否使用宽模式
    * @param withOverlay - 是否加遮罩。图谱页连续对比节点时为 false
    */
-  open(isWide = false, withOverlay = true): void {
-    const panel = document.getElementById("peek-panel");
+  open(isWide: any = false, withOverlay: any = true): void {
+    const panel: any = document.getElementById("peek-panel")!;
     panel.removeAttribute("inert");
     panel.setAttribute("aria-hidden", "false");
     panel.classList.add("visible");
@@ -71,7 +71,7 @@ export class PeekPanel {
       panel.classList.remove("wide");
     }
     if (withOverlay) {
-      document.getElementById("peek-overlay").classList.add("visible");
+      document.getElementById("peek-overlay")!.classList.add("visible");
     }
   }
 
@@ -87,11 +87,11 @@ export class PeekPanel {
     if (this._batchEditResolve) {
       this._closeBatchEditDialog(null);
     }
-    const panel = document.getElementById("peek-panel");
+    const panel: any = document.getElementById("peek-panel")!;
     panel.classList.remove("visible", "wide");
     panel.setAttribute("inert", "");
     panel.setAttribute("aria-hidden", "true");
-    document.getElementById("peek-overlay").classList.remove("visible");
+    document.getElementById("peek-overlay")!.classList.remove("visible");
     this.state.selectedMemory = null;
     this.state.isEditing = false;
     this.state._detailCache = null;
@@ -102,7 +102,7 @@ export class PeekPanel {
 
   hasUnsavedChanges(): boolean {
     if (!this.state.isEditing) return false;
-    const values = Array.from(document.querySelectorAll("#peek-body input, #peek-body textarea, #peek-body select"), input => (input as HTMLInputElement).value);
+    const values = Array.from(document.querySelectorAll("#peek-body input, #peek-body textarea, #peek-body select"), (input: any) => (input as HTMLInputElement).value);
     return JSON.stringify(values) !== this._editSnapshot;
   }
 
@@ -135,7 +135,7 @@ export class PeekPanel {
       this._closeConfirmDialog(false);
       return true;
     }
-    const panel = document.getElementById("peek-panel");
+    const panel: any = document.getElementById("peek-panel")!;
     if (!panel.classList.contains("visible")) return false;
     if (this.state.isEditing) {
       if (!await this.canDiscard()) return true;
@@ -197,17 +197,20 @@ export class PeekPanel {
         update_history: Array.isArray(rawMeta.update_history) ? rawMeta.update_history : [],
         graph_context: null,
         metadata: rawMeta,
+        origin: memory.origin || "",
+        consolidated_count: memory.consolidated_count || 0,
+        raw: memory.raw || memory,
       };
     }
 
     // GET requests may share the same response object; keep display normalization local.
     detail = { ...detail };
-    if (detail.memory_id != null) detail.memory_id = parseInt(detail.memory_id as string);
-    detail.importance = detailImportance(detail);
-    detail.importance_scale = "display";
-    this.state._detailCache = detail;
+    if (detail!.memory_id != null) detail!.memory_id = parseInt(detail!.memory_id as string);
+    detail!.importance = detailImportance(detail!);
+    detail!.importance_scale = "display";
+    this.state._detailCache = detail!;
 
-    this.renderDetailView(detail);
+    this.renderDetailView(detail!);
     this.open(true);
   }
 
@@ -245,8 +248,8 @@ export class PeekPanel {
     const previousId = meta.previous_id != null && meta.previous_id !== "" ? meta.previous_id : "";
     const quality = String(meta.summary_quality || "");
 
-    document.getElementById("peek-badge").innerHTML = "";
-    document.getElementById("peek-title").textContent = window.t("detail.memoryTitle", id);
+    document.getElementById("peek-badge")!.innerHTML = "";
+    document.getElementById("peek-title")!.textContent = window.t("detail.memoryTitle", id);
 
     let html = "";
 
@@ -281,7 +284,7 @@ export class PeekPanel {
     // 原文可达数十条，默认折叠，避免把关键事实与主题挤出视野
     if (sourceMessages.length) {
       html += '<details class="peek-details"><summary>' + esc(window.t("detail.sourceMessages", sourceMessages.length)) + '</summary><div class="edit-history-list">';
-      sourceMessages.forEach(message => {
+      sourceMessages.forEach((message: any) => {
         const sender = message.sender_name || message.sender_id || message.role || "--";
         const time = message.timestamp ? new Date(message.timestamp * 1000).toLocaleString() : "--";
         const isBot = Boolean(message.is_bot_message) || message.role === "assistant";
@@ -317,28 +320,28 @@ export class PeekPanel {
     if (consolidatedFrom.length) {
       html += '<div class="peek-section"><div class="peek-section-title">' + window.t("detail.consolidatedFrom", consolidatedFrom.length) + '</div>';
       html += '<div class="peek-fact-list">';
-      consolidatedFrom.forEach(id => { html += '<div class="peek-fact-item"># ' + esc(String(id)) + '</div>'; });
+      consolidatedFrom.forEach((id: any) => { html += '<div class="peek-fact-item"># ' + esc(String(id)) + '</div>'; });
       html += '</div></div>';
     }
 
     // 关键事实
     if (keyFacts.length) {
       html += '<div class="peek-section"><div class="peek-section-title">' + window.t("detail.keyFacts") + '</div><div class="peek-fact-list">';
-      keyFacts.forEach(f => { html += '<div class="peek-fact-item">' + esc(String(f)) + '</div>'; });
+      keyFacts.forEach((f: any) => { html += '<div class="peek-fact-item">' + esc(String(f)) + '</div>'; });
       html += '</div></div>';
     }
 
     // 主题标签
     if (topics.length) {
       html += '<div class="peek-section"><div class="peek-section-title">' + window.t("detail.topics") + '</div>';
-      html += topics.map(t => '<span class="type-tag" style="margin-right:4px">' + esc(String(t)) + '</span>').join("");
+      html += topics.map((t: any) => '<span class="type-tag" style="margin-right:4px">' + esc(String(t)) + '</span>').join("");
       html += '</div>';
     }
 
     // 编辑历史
     if (editHistory.length) {
       html += '<div class="peek-section"><div class="peek-section-title">' + window.t("detail.editHistory") + '</div><div class="edit-history-list">';
-      editHistory.forEach(h => {
+      editHistory.forEach((h: any) => {
         const time = h.timestamp ? new Date(h.timestamp * 1000).toLocaleString() : (h.time || "--");
         html += '<div class="edit-history-item"><span class="edit-history-time">' + esc(time) + '</span>';
         html += '<span class="edit-history-desc">' + esc(h.description || h.field + ": " + h.old_value + " → " + h.new_value) + '</span></div>';
@@ -346,20 +349,20 @@ export class PeekPanel {
       html += '</div></div>';
     }
 
-    const peekBody = document.getElementById("peek-body");
+    const peekBody: any = document.getElementById("peek-body")!;
     peekBody.innerHTML = html;
     if (window.lmHydrateIcons) window.lmHydrateIcons();
     peekBody.scrollTop = 0;
 
     // 绑定按钮事件
-    const editBtn = document.getElementById("peek-edit-btn");
-    const resummarizeBtn = document.getElementById("peek-resummarize-btn");
-    const delBtn = document.getElementById("peek-delete-btn");
+    const editBtn: any = document.getElementById("peek-edit-btn")!;
+    const resummarizeBtn: any = document.getElementById("peek-resummarize-btn")!;
+    const delBtn: any = document.getElementById("peek-delete-btn")!;
     if (editBtn) editBtn.addEventListener("click", () => this.renderEditView(detail));
     if (resummarizeBtn) resummarizeBtn.addEventListener("click", () => this.resummarizeMemory(id));
     if (delBtn) delBtn.addEventListener("click", () => this.deleteSingleMemory(parseInt(id as string)));
 
-    const focusGraphBtn = document.getElementById("peek-focus-graph-btn");
+    const focusGraphBtn: any = document.getElementById("peek-focus-graph-btn")!;
     if (focusGraphBtn) {
       focusGraphBtn.addEventListener("click", () => {
         this.close();
@@ -368,7 +371,7 @@ export class PeekPanel {
     }
 
     // 加载图谱小视图
-    const miniCanvas = document.getElementById("peek-mini-graph") as HTMLCanvasElement | null;
+    const miniCanvas = document.getElementById("peek-mini-graph")! as HTMLCanvasElement | null;
     if (miniCanvas && graphCtx && graphCtx.nodes && graphCtx.nodes.length) {
       this.loadMiniGraph(miniCanvas, graphCtx.nodes, graphCtx.edges);
     }
@@ -459,24 +462,24 @@ export class PeekPanel {
 
     html += '</div></div>';
 
-    const peekBody = document.getElementById("peek-body");
+    const peekBody: any = document.getElementById("peek-body")!;
     peekBody.innerHTML = html;
     if (window.lmHydrateIcons) window.lmHydrateIcons();
     peekBody.scrollTop = 0;
 
     // 绑定滑块事件
-    document.getElementById("edit-importance").addEventListener("input", function (this: HTMLInputElement) {
-      document.getElementById("importance-value").textContent = parseFloat(this.value).toFixed(1);
+    document.getElementById("edit-importance")!.addEventListener("input", function (this: HTMLInputElement) {
+      document.getElementById("importance-value")!.textContent = parseFloat(this.value).toFixed(1);
     });
 
-    const saveBtn = document.getElementById("peek-save-btn");
-    const cancelBtn = document.getElementById("peek-cancel-btn");
+    const saveBtn: any = document.getElementById("peek-save-btn")!;
+    const cancelBtn: any = document.getElementById("peek-cancel-btn")!;
     if (saveBtn) saveBtn.addEventListener("click", () => this.saveEdit(detail));
     if (cancelBtn) cancelBtn.addEventListener("click", async () => {
       if (await this.canDiscard()) this.renderDetailView(detail);
     });
     this._editSnapshot = JSON.stringify(Array.from(
-      document.querySelectorAll("#peek-body input, #peek-body textarea, #peek-body select"), input => (input as HTMLInputElement).value
+      document.querySelectorAll("#peek-body input, #peek-body textarea, #peek-body select"), (input: any) => (input as HTMLInputElement).value
     ));
   }
 
@@ -487,23 +490,23 @@ export class PeekPanel {
   async saveEdit(detail: MemoryDetail): Promise<void> {
     if (this._saving) return;
     let id = detail.memory_id;
-    const newContent = (document.getElementById("edit-content-area") as HTMLTextAreaElement).value.trim();
+    const newContent = (document.getElementById("edit-content-area")! as HTMLTextAreaElement).value.trim();
     const normalizeLines = (value: string): string[] => Array.from(new Set(
-      String(value || "").split(/\r?\n/).map(item => item.trim()).filter(Boolean)
+      String(value || "").split(/\r?\n/).map((item: any) => item.trim()).filter(Boolean)
     ));
     const sameList = (left: string[], right: string[]): boolean => (
-      left.length === right.length && left.every((item, index) => item === right[index])
+      left.length === right.length && left.every((item: any, index: any) => item === right[index])
     );
-    const newTopics = normalizeLines((document.getElementById("edit-topics-area") as HTMLTextAreaElement).value);
-    const newKeyFacts = normalizeLines((document.getElementById("edit-key-facts-area") as HTMLTextAreaElement).value);
-    const newStatus = (document.getElementById("edit-status") as HTMLSelectElement).value;
-    const newType = (document.getElementById("edit-type") as HTMLInputElement).value.trim();
-    const newImportance = parseFloat((document.getElementById("edit-importance") as HTMLInputElement).value);
-    const reason = (document.getElementById("peek-edit-reason") as HTMLInputElement).value.trim();
+    const newTopics = normalizeLines((document.getElementById("edit-topics-area")! as HTMLTextAreaElement).value);
+    const newKeyFacts = normalizeLines((document.getElementById("edit-key-facts-area")! as HTMLTextAreaElement).value);
+    const newStatus = (document.getElementById("edit-status")! as HTMLSelectElement).value;
+    const newType = (document.getElementById("edit-type")! as HTMLInputElement).value.trim();
+    const newImportance = parseFloat((document.getElementById("edit-importance")! as HTMLInputElement).value);
+    const reason = (document.getElementById("peek-edit-reason")! as HTMLInputElement).value.trim();
 
-    const saveBtn = document.getElementById("peek-save-btn") as HTMLButtonElement | null;
+    const saveBtn = document.getElementById("peek-save-btn")! as HTMLButtonElement | null;
     this._saving = true;
-    const editBody = document.getElementById("peek-body");
+    const editBody: any = document.getElementById("peek-body")!;
     editBody.inert = true;
     if (saveBtn) saveBtn.disabled = true;
     const messages: string[] = [];
@@ -629,10 +632,10 @@ export class PeekPanel {
     this.state._detailCache = null;
     this.state.isEditing = false;
 
-    const panel = document.getElementById("peek-panel");
+    const panel: any = document.getElementById("peek-panel")!;
     panel.classList.remove("wide");
-    document.getElementById("peek-badge").innerHTML = nodeBadge(nodeData.type);
-    document.getElementById("peek-title").textContent = nodeData.label || window.t("graph.unnamedNode");
+    document.getElementById("peek-badge")!.innerHTML = nodeBadge(nodeData.type);
+    document.getElementById("peek-title")!.textContent = nodeData.label || window.t("graph.unnamedNode");
 
     const relatedMemories: MemoryRecord[] = Array.isArray(nodeData.memories) ? nodeData.memories : [];
 
@@ -646,17 +649,17 @@ export class PeekPanel {
     // 图 → 记忆的唯一入口：此前节点详情只有数字，点不到任何一条记忆
     if (relatedMemories.length) {
       html += '<div class="peek-section"><div class="peek-section-title">' + window.t("detail.nodeMemories") + '</div><div class="peek-related-list">';
-      relatedMemories.forEach(memory => {
+      relatedMemories.forEach((memory: any) => {
         const summary = memory.summary || memory.content || ("#" + memory.memory_id);
         html += '<button type="button" class="peek-related-item" data-memory-id="' + esc(String(memory.memory_id)) + '">' + esc(String(summary)) + '</button>';
       });
       html += '</div></div>';
     }
 
-    document.getElementById("peek-body").innerHTML = html;
-    document.querySelectorAll("#peek-body .peek-related-item").forEach(button => {
+    document.getElementById("peek-body")!.innerHTML = html;
+    document.querySelectorAll("#peek-body .peek-related-item").forEach((button: any) => {
       button.addEventListener("click", () => {
-        const memory = relatedMemories.find(item => String(item.memory_id) === (button as HTMLElement).dataset.memoryId);
+        const memory = relatedMemories.find((item: any) => String(item.memory_id) === (button as HTMLElement).dataset.memoryId);
         if (memory) this.renderMemory(memory);
       });
     });
@@ -674,7 +677,7 @@ export class PeekPanel {
 
     // 调用全局的图谱绘制函数（如果存在）
     if (window.lmDrawMiniGraph) {
-      window.lmDrawMiniGraph(canvas, nodes, edges);
+      window.lmDrawMiniGraph(canvas, nodes, edges!);
     }
   }
 
@@ -685,10 +688,10 @@ export class PeekPanel {
    * @returns 用户是否确认
    */
   showConfirmDialog(title: string, message: string, options: ConfirmDialogOptions = {}): Promise<boolean> {
-    return new Promise((resolve) => {
+    return new Promise((resolve: any) => {
       const destructive = options.destructive !== false;
       this._confirmResolve = resolve;
-      this._prevPeekContent = document.getElementById("peek-body").innerHTML;
+      this._prevPeekContent = document.getElementById("peek-body")!.innerHTML;
 
       let html = '<div class="confirm-dialog">';
       html += '<div class="confirm-dialog-title">' + esc(title) + '</div>';
@@ -698,11 +701,11 @@ export class PeekPanel {
       html += '<button class="btn ' + (destructive ? 'btn-danger' : 'btn-primary') + '" id="confirm-ok-btn"><i data-lucide="' + (destructive ? 'trash-2' : 'check') + '" aria-hidden="true"></i><span>' + esc(options.confirmLabel || window.t("common.confirm")) + '</span></button>';
       html += '</div></div>';
 
-      document.getElementById("peek-body").innerHTML = html;
+      document.getElementById("peek-body")!.innerHTML = html;
       if (window.lmHydrateIcons) window.lmHydrateIcons();
 
-      const okBtn = document.getElementById("confirm-ok-btn");
-      const cancelBtn = document.getElementById("confirm-cancel-btn");
+      const okBtn: any = document.getElementById("confirm-ok-btn")!;
+      const cancelBtn: any = document.getElementById("confirm-cancel-btn")!;
       if (okBtn) okBtn.addEventListener("click", () => this._closeConfirmDialog(true));
       if (cancelBtn) cancelBtn.addEventListener("click", () => this._closeConfirmDialog(false));
     });
@@ -713,7 +716,7 @@ export class PeekPanel {
    * @param result - 确认结果
    */
   _closeConfirmDialog(result: boolean): void {
-    const peekBody = document.getElementById("peek-body");
+    const peekBody: any = document.getElementById("peek-body")!;
 
     // 如果取消，恢复之前的内容
     if (!result && this._prevPeekContent && peekBody) {
@@ -741,9 +744,9 @@ export class PeekPanel {
    * @returns 用户点击应用时 resolve 编辑参数，取消时 resolve null
    */
   showBatchEditDialog(count: number): Promise<BatchEditPayload | null> {
-    return new Promise((resolve) => {
+    return new Promise((resolve: any) => {
       this._batchEditResolve = resolve;
-      this._prevPeekContent = document.getElementById("peek-body").innerHTML;
+      this._prevPeekContent = document.getElementById("peek-body")!.innerHTML;
 
       let html = '<div class="confirm-dialog">';
       html += '<div class="confirm-dialog-title">' + esc(window.t("batchEdit.title", count)) + '</div>';
@@ -761,17 +764,17 @@ export class PeekPanel {
       html += '<button class="btn btn-primary" id="batch-edit-apply-btn"><i data-lucide="check" aria-hidden="true"></i><span>' + window.t("batchEdit.apply") + '</span></button>';
       html += '</div></div>';
 
-      document.getElementById("peek-body").innerHTML = html;
+      document.getElementById("peek-body")!.innerHTML = html;
       if (window.lmHydrateIcons) window.lmHydrateIcons();
 
-      const fieldSelect = document.getElementById("batch-edit-field") as HTMLSelectElement | null;
+      const fieldSelect = document.getElementById("batch-edit-field")! as HTMLSelectElement | null;
       if (fieldSelect) {
         fieldSelect.addEventListener("change", () => this._renderBatchEditValueInput(fieldSelect.value));
       }
       this._renderBatchEditValueInput("importance");
 
-      const applyBtn = document.getElementById("batch-edit-apply-btn");
-      const cancelBtn = document.getElementById("batch-edit-cancel-btn");
+      const applyBtn: any = document.getElementById("batch-edit-apply-btn")!;
+      const cancelBtn: any = document.getElementById("batch-edit-cancel-btn")!;
       if (applyBtn) applyBtn.addEventListener("click", () => this._submitBatchEdit());
       if (cancelBtn) cancelBtn.addEventListener("click", () => this._closeBatchEditDialog(null));
     });
@@ -782,7 +785,7 @@ export class PeekPanel {
    * @param field - importance | status | type
    */
   _renderBatchEditValueInput(field: string): void {
-    const wrap = document.getElementById("batch-edit-value-wrap");
+    const wrap: any = document.getElementById("batch-edit-value-wrap")!;
     if (!wrap) return;
 
     let html = '<label class="batch-edit-label" for="batch-edit-value">' + esc(window.t("batchEdit.value")) + '</label>';
@@ -804,8 +807,8 @@ export class PeekPanel {
    * 收集并校验批量编辑输入，成功则关闭对话框并返回编辑参数
    */
   _submitBatchEdit(): void {
-    const fieldSelect = document.getElementById("batch-edit-field") as HTMLSelectElement | null;
-    const valueEl = document.getElementById("batch-edit-value") as HTMLInputElement | HTMLSelectElement | null;
+    const fieldSelect = document.getElementById("batch-edit-field")! as HTMLSelectElement | null;
+    const valueEl = document.getElementById("batch-edit-value")! as HTMLInputElement | HTMLSelectElement | null;
     const field = fieldSelect ? fieldSelect.value : "importance";
     const rawValue = valueEl ? String(valueEl.value).trim() : "";
 
@@ -833,7 +836,7 @@ export class PeekPanel {
    * 关闭批量编辑对话框并恢复原 peek 内容
    */
   _closeBatchEditDialog(result: BatchEditPayload | null): void {
-    const peekBody = document.getElementById("peek-body");
+    const peekBody: any = document.getElementById("peek-body")!;
 
     if (this._prevPeekContent && peekBody) {
       peekBody.innerHTML = this._prevPeekContent;
@@ -855,7 +858,7 @@ export class PeekPanel {
    * @param message - 提示消息
    * @param isError - 是否为错误
    */
-  showToast(message: string, isError = false): void {
+  showToast(message: string, isError: any = false): void {
     if (window.lmShowToast) {
       window.lmShowToast(message, isError);
     }

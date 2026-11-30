@@ -8,8 +8,8 @@ const path = require('node:path');
  * `process.argv[1]` 在 dsh web/headless 中是 <dsh>/lib/bin.js，
  * createRequire 会沿该目录向上找到 <dsh>/node_modules，天然复用宿主单实例。
  */
-function requireFromDsh(specifier) {
-  const anchors = [];
+function requireFromDsh(specifier: any) {
+  const anchors: any = [];
   if (process.argv[1]) anchors.push(process.argv[1]);
   if (process.env.DSH_INSTALL_DIR) {
     anchors.push(path.join(process.env.DSH_INSTALL_DIR, 'package.json'));

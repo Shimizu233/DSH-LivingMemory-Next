@@ -2,13 +2,13 @@
 (() => {
   "use strict";
 
-  const STYLES = ["editorial", "studio", "paper", "terminal"];
-  const MODES = ["system", "light", "dark"];
-  const WALLPAPERS = ["aurora", "dusk", "forest", "graphite", "none", "image"];
-  const FONTS = ["serif", "mono"];
-  const RADIUS = { sharp: 0.2, round: 1.4 };
-  const DENSITY = { compact: 0.85, spacious: 1.12 };
-  const KEYS = { style: "lmem_style", mode: "lmem_theme", custom: "lmem_custom", css: "lmem_css", image: "lmem_wallpaper" };
+  const STYLES: any = ["editorial", "studio", "paper", "terminal"];
+  const MODES: any = ["system", "light", "dark"];
+  const WALLPAPERS: any = ["aurora", "dusk", "forest", "graphite", "none", "image"];
+  const FONTS: any = ["serif", "mono"];
+  const RADIUS: any = { sharp: 0.2, round: 1.4 };
+  const DENSITY: any = { compact: 0.85, spacious: 1.12 };
+  const KEYS: any = { style: "lmem_style", mode: "lmem_theme", custom: "lmem_custom", css: "lmem_css", image: "lmem_wallpaper" };
   const media = window.matchMedia("(prefers-color-scheme: dark)");
   const root = document.documentElement;
 
@@ -22,26 +22,26 @@
   let cssElement: HTMLStyleElement | undefined;
   let panelStyles: Promise<unknown> | undefined;
 
-  function read(key) {
+  function read(this: any, key: any) {
     try {
       return localStorage.getItem(key);
-    } catch (error) {
+    } catch (error: any) {
       // Private browsing or embedded contexts can deny storage access.
       return null;
     }
   }
 
-  function write(key, value) {
+  function write(this: any, key: any, value: any) {
     try {
       if (value === "" || value == null) localStorage.removeItem(key);
       else localStorage.setItem(key, value);
-    } catch (error) {
+    } catch (error: any) {
       // The selection still works for this visit without storage.
     }
   }
 
   /* Storage and imported files are the only untrusted input; keep valid fields. */
-  function clean(raw: any): Record<string, any> {
+  function clean(this: any, raw: any): Record<string, any> {
     const result: Record<string, any> = {};
     if (!raw || typeof raw !== "object") return result;
     if (typeof raw.accent === "string" && /^#[0-9a-f]{6}$/i.test(raw.accent)) result.accent = raw.accent.toLowerCase();
@@ -53,44 +53,44 @@
     return result;
   }
 
-  function parse(text) {
+  function parse(this: any, text: any) {
     try {
       return JSON.parse(text);
-    } catch (error) {
+    } catch (error: any) {
       return null;
     }
   }
 
-  function onAccent(hex: string): string {
-    const [r, g, b] = [1, 3, 5].map((i) => {
+  function onAccent(this: any, hex: string): string {
+    const [r, g, b] = [1, 3, 5].map((i: any) => {
       const channel = parseInt(hex.slice(i, i + 2), 16) / 255;
       return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? "#111111" : "#ffffff";
   }
 
-  function setVar(name, value) {
+  function setVar(this: any, name: any, value: any) {
     if (value === undefined || value === "") root.style.removeProperty(name);
     else root.style.setProperty(name, String(value));
   }
 
-  function setAttr(name, value) {
+  function setAttr(this: any, name: any, value: any) {
     if (value) root.dataset[name] = value;
     else delete root.dataset[name];
   }
 
-  function applyCss() {
+  function applyCss(this: any) {
     if (!cssElement) {
       cssElement = document.createElement("style");
-      cssElement.id = "lm-custom-css";
+      cssElement!.id = "lm-custom-css";
       document.head.appendChild(cssElement);
     }
-    cssElement.textContent = css;
+    cssElement!.textContent = css;
   }
 
-  function syncUI() {
+  function syncUI(this: any) {
     if (!dialog) return;
-    const state = {
+    const state: any = {
       "appearance-style": style,
       "appearance-mode": mode,
       "appearance-accent": custom.accent || "",
@@ -100,19 +100,19 @@
       "appearance-font": custom.font || "",
     };
     for (const [name, value] of Object.entries(state)) {
-      dialog.querySelectorAll('[name="' + name + '"]').forEach((input: any) => {
+      dialog!.querySelectorAll('[name="' + name + '"]').forEach((input: any) => {
         input.checked = input.value === value;
       });
     }
-    const glass: any = dialog.querySelector('[name="appearance-glass"]');
+    const glass: any = dialog!.querySelector('[name="appearance-glass"]');
     glass.value = custom.glass ?? (parseFloat(getComputedStyle(root).getPropertyValue("--glass-strength")) || 0);
-    const picker: any = dialog.querySelector('[name="appearance-accent-custom"]');
+    const picker: any = dialog!.querySelector('[name="appearance-accent-custom"]');
     picker.value = custom.accent || getComputedStyle(root).getPropertyValue("--accent").trim().slice(0, 7) || "#007aff";
-    (document.getElementById("appearance-wp-image") as HTMLElement).hidden = !image;
-    (document.getElementById("appearance-css") as HTMLTextAreaElement).value = css;
+    (document.getElementById("appearance-wp-image")! as HTMLElement).hidden = !image;
+    (document.getElementById("appearance-css")! as HTMLTextAreaElement).value = css;
   }
 
-  function apply() {
+  function apply(this: any) {
     const theme = mode === "system" ? ((hostDark ?? media.matches) ? "dark" : "light") : mode;
     if (root.dataset.style !== style) root.dataset.style = style;
     if (root.dataset.theme !== theme) root.dataset.theme = theme;
@@ -128,25 +128,25 @@
     syncUI();
   }
 
-  function setCustom(key, value) {
+  function setCustom(this: any, key: any, value: any) {
     custom = clean({ ...custom, [key]: value === "" ? undefined : value });
     write(KEYS.custom, Object.keys(custom).length ? JSON.stringify(custom) : "");
     apply();
   }
 
-  function load() {
+  function load(this: any) {
     style = "editorial";
     mode = "system";
     const savedStyle = read(KEYS.style);
     const savedMode = read(KEYS.mode);
-    if (STYLES.includes(savedStyle)) style = savedStyle;
-    if (MODES.includes(savedMode)) mode = savedMode;
+    if (savedStyle && STYLES.includes(savedStyle)) style = savedStyle;
+    if (savedMode && MODES.includes(savedMode)) mode = savedMode;
     custom = clean(parse(read(KEYS.custom)));
     css = read(KEYS.css) || "";
     image = read(KEYS.image) || "";
   }
 
-  function reset() {
+  function reset(this: any) {
     style = "editorial";
     mode = "system";
     custom = {};
@@ -157,7 +157,7 @@
     apply();
   }
 
-  function exportTheme() {
+  function exportTheme(this: any) {
     const data = JSON.stringify({ style, mode, custom, css }, null, 2);
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([data], { type: "application/json" }));
@@ -166,9 +166,9 @@
     URL.revokeObjectURL(link.href);
   }
 
-  async function importTheme(file) {
+  async function importTheme(this: any, file: any) {
     const data = parse(await file.text());
-    const status = document.getElementById("appearance-status");
+    const status: any = document.getElementById("appearance-status")!;
     if (!data || typeof data !== "object" || !STYLES.includes(data.style)) {
       status.textContent = window.t("appearance.importFailed");
       return;
@@ -187,14 +187,14 @@
   }
 
   /* Wallpapers are stored as a downscaled JPEG so they fit browser storage. */
-  function loadImage(file) {
+  function loadImage(this: any, file: any) {
     const bitmap = new Image();
     bitmap.onload = () => {
       const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement("canvas");
       canvas.width = Math.round(bitmap.width * scale);
       canvas.height = Math.round(bitmap.height * scale);
-      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       image = canvas.toDataURL("image/jpeg", 0.82);
       URL.revokeObjectURL(bitmap.src);
       write(KEYS.image, image);
@@ -207,7 +207,7 @@
   applyCss();
   apply();
   media.addEventListener("change", apply);
-  window.addEventListener("storage", (event) => {
+  window.addEventListener("storage", (event: any) => {
     if (event.key === null || Object.values(KEYS).includes(event.key)) {
       load();
       applyCss();
@@ -223,20 +223,20 @@
       }
     },
     init() {
-      dialog = document.getElementById("appearance-dialog");
-      panelStyles = new Promise((resolve) => {
+      dialog = document.getElementById("appearance-dialog")!;
+      panelStyles = new Promise((resolve: any) => {
         const link = document.createElement("link");
         link.rel = "stylesheet";
         link.href = new URL("./assets/appearance.min.css", document.baseURI).href;
         link.onload = link.onerror = resolve;
-        document.head.insertBefore(link, cssElement);
+        document.head.insertBefore(link, cssElement!);
       });
-      document.getElementById("theme-toggle").addEventListener("click", async () => {
+      document.getElementById("theme-toggle")!.addEventListener("click", async () => {
         await panelStyles;
         syncUI();
-        dialog.showModal();
+        dialog!.showModal();
       });
-      dialog.addEventListener("input", (event) => {
+      dialog!.addEventListener("input", (event: any) => {
         const { name, value, files } = event.target as HTMLInputElement;
         if (name === "appearance-style" && STYLES.includes(value)) {
           style = value;
@@ -262,16 +262,16 @@
           css = value;
           write(KEYS.css, css);
           applyCss();
-        } else if (name === "appearance-wallpaper-file" && files[0]) {
+        } else if (name === "appearance-wallpaper-file" && files?.[0]) {
           loadImage(files[0]);
         }
       });
-      document.getElementById("appearance-export").addEventListener("click", exportTheme);
-      document.getElementById("appearance-reset").addEventListener("click", reset);
-      const importFile = document.getElementById("appearance-import-file") as HTMLInputElement;
-      document.getElementById("appearance-import").addEventListener("click", () => importFile.click());
+      document.getElementById("appearance-export")!.addEventListener("click", exportTheme);
+      document.getElementById("appearance-reset")!.addEventListener("click", reset);
+      const importFile = document.getElementById("appearance-import-file")! as HTMLInputElement;
+      document.getElementById("appearance-import")!.addEventListener("click", () => importFile.click());
       importFile.addEventListener("change", () => {
-        if (importFile.files[0]) importTheme(importFile.files[0]);
+        if (importFile.files?.[0]) importTheme(importFile.files[0]);
         importFile.value = "";
       });
       apply();

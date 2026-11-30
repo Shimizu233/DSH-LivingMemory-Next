@@ -26,7 +26,7 @@ export interface ApiEnvelope {
 }
 
 /** API 相对/绝对基址（始终以 / 结尾）。 */
-function resolveApiBase() {
+function resolveApiBase(this: any) {
   const override = window.__LIVINGMEMORY_API_BASE__;
   if (typeof override === "string" && override.trim()) {
     return override.trim().replace(/\/+$/, "") + "/";
@@ -38,7 +38,7 @@ function resolveApiBase() {
  * 去掉可选的 "page/" 前缀与多余斜杠，得到 api/ 下的干净路径。
  * @param path - 如 "memories/detail" 或 "/page/memories/detail"
  */
-function buildEndpoint(path: string) {
+function buildEndpoint(this: any, path: string) {
   let cleanPath = String(path == null ? "" : path).trim();
   cleanPath = cleanPath.replace(/^\/+/, "").replace(/^page\//, "");
   cleanPath = cleanPath.replace(/\/{2,}/g, "/");
@@ -75,7 +75,7 @@ export class ApiClient {
       getLocale: () => {
         try {
           return (navigator && navigator.language) || "zh";
-        } catch (_) {
+        } catch (_: any) {
           return "zh";
         }
       },
@@ -131,10 +131,10 @@ export class ApiClient {
         }
         const response = await fetch(url, init);
         const text = await response.text();
-        let payload;
+        let payload: any;
         try {
           payload = text ? JSON.parse(text) : {};
-        } catch (_) {
+        } catch (_: any) {
           throw new Error("HTTP " + response.status + " · 响应不是 JSON");
         }
         if (!response.ok) {
@@ -144,11 +144,11 @@ export class ApiClient {
           throw new Error(message);
         }
         return payload;
-      } catch (e) {
+      } catch (e: any) {
         lastError = e;
         if (attempt === retries) throw e;
         // 指数退避
-        await new Promise(resolve => {
+        await new Promise((resolve: any) => {
           setTimeout(resolve, Math.min(1000 * Math.pow(2, attempt), 5000));
         });
       }
@@ -196,7 +196,7 @@ export class ApiClient {
     const fullPath = qs ? `${path}?${qs}` : path;
     if (!this._pendingGets.has(fullPath)) {
       const pending = this.request(fullPath, { method: "GET" })
-        .then(response => this.unwrapResponse(response))
+        .then((response: any) => this.unwrapResponse(response))
         .finally(() => this._pendingGets.delete(fullPath));
       this._pendingGets.set(fullPath, pending);
     }

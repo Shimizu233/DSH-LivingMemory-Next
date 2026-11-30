@@ -14,7 +14,7 @@ const path = require('node:path');
 
 const FILE_MODE = 0o600;
 
-function secretsPath(dataDir) {
+function secretsPath(dataDir: any) {
   return path.join(dataDir, 'secrets.json');
 }
 
@@ -31,13 +31,13 @@ function readSecrets(dataDir: string, opts: { logger?: { warn?: (msg: string) =>
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object') {
       /** @type {Record<string,string>} */
-      const out = {};
+      const out: any = {};
       for (const [k, v] of Object.entries(parsed)) {
         if (typeof v === 'string' && v) out[k] = v;
       }
       return out;
     }
-  } catch (e) {
+  } catch (e: any) {
     if (e?.code !== 'ENOENT' && opts.logger?.warn) opts.logger.warn(`[livingmemory] 读取 secrets.json 失败: ${e?.message}`);
   }
   return {};
@@ -48,9 +48,9 @@ function readSecrets(dataDir: string, opts: { logger?: { warn?: (msg: string) =>
  * @param {string} dataDir
  * @param {Record<string,string>} patch
  */
-function writeSecrets(dataDir, patch) {
+function writeSecrets(dataDir: any, patch: any) {
   const current = readSecrets(dataDir);
-  const next = { ...current, ...patch };
+  const next: any = { ...current, ...patch };
   fs.mkdirSync(dataDir, { recursive: true });
   const p = secretsPath(dataDir);
   const tmp = `${p}.${process.pid}.tmp`;

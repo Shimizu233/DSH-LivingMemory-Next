@@ -10,7 +10,7 @@ const { normalizeTimestampSeconds } = require('./time');
 const HEADER = '<RAG-Faiss-Memory>'; // 与上游 core/base/constants.py 保持一致
 const FOOTER = '</RAG-Faiss-Memory>';
 
-const TYPE_LABEL = {
+const TYPE_LABEL: any = {
   fact: '事实',
   factual: '事实',
   preference: '偏好',
@@ -45,7 +45,7 @@ function formatRecallBlock(
   if (!Array.isArray(hits) || hits.length === 0) return { text: '', used: 0, chars: 0 };
   const header = opts.header || HEADER;
   const footer = opts.footer || FOOTER;
-  const lines = [
+  const lines: any = [
     header,
     '以下是本机长期记忆里与当前话题相关的条目（历史沉淀，可能有过时；与当前对话冲突时以当前对话为准）：',
   ];
@@ -70,15 +70,15 @@ function formatRecallBlock(
   return { text, used, chars: text.length };
 }
 
-function singleLine(s) {
+function singleLine(s: any) {
   return String(s).replace(/\s+/g, ' ').trim();
 }
 
-function clip(s, n) {
+function clip(s: any, n: any) {
   return s.length <= n ? s : s.slice(0, n - 1) + '…';
 }
 
-function ageLabel(tsSec, nowSec) {
+function ageLabel(tsSec: any, nowSec: any) {
   const now = normalizeTimestampSeconds(nowSec) ?? Date.now() / 1000;
   const t = normalizeTimestampSeconds(tsSec);
   if (t === null) return '';
@@ -100,7 +100,7 @@ class InjectLedger {
   /** sid -> [{turn, ids:Set}] */
   bySession: Map<string, Array<{ turn: number; ids: Set<number> }>>;
 
-  constructor(maxTurns = 3) {
+  constructor(maxTurns: any = 3) {
     this.maxTurns = Math.max(1, maxTurns);
     this.bySession = new Map(); // sid -> [{turn, ids:Set}]
   }
@@ -129,8 +129,8 @@ class InjectLedger {
  * 从 Agent 的 messages 里挑出「本步新增的真实用户输入」，跳过插件注入的上下文。
  * @param {Array<object>} messages
  */
-function pickUserInputs(messages) {
-  const out = [];
+function pickUserInputs(messages: any) {
+  const out: any = [];
   for (const msg of messages || []) {
     if (!msg || msg.role !== 'user') continue;
     const src = msg.source || {};
@@ -143,12 +143,12 @@ function pickUserInputs(messages) {
 }
 
 /** 提取消息的纯文本（兼容 content 为字符串或 block 数组）。 */
-function textOf(msg) {
+function textOf(msg: any) {
   const c = msg?.content;
   if (typeof c === 'string') return c;
   if (Array.isArray(c)) {
     return c
-      .map((b) => (typeof b === 'string' ? b : b?.type === 'text' ? b.text : ''))
+      .map((b: any) => (typeof b === 'string' ? b : b?.type === 'text' ? b.text : ''))
       .filter(Boolean)
       .join('\n');
   }
@@ -156,7 +156,7 @@ function textOf(msg) {
 }
 
 /** 构造一条 DSH user 消息（优先用官方 createUserMessage，退化为普通对象）。 */
-let createUserMessage = null;
+let createUserMessage: any = null;
 try {
   // eslint-disable-next-line global-require
   ({ createUserMessage } = require('@deepseek-ai/dsh-llm'));
@@ -164,9 +164,9 @@ try {
   createUserMessage = null;
 }
 
-function makeContextMessage(text, source) {
-  const content = [{ type: 'text', text }];
-  const src = { kind: source?.kind || 'livingmemory', form: source?.form || 'recall' };
+function makeContextMessage(text: any, source: any) {
+  const content: any = [{ type: 'text', text }];
+  const src: any = { kind: source?.kind || 'livingmemory', form: source?.form || 'recall' };
   if (createUserMessage) {
     try { return createUserMessage({ content, source: src }); } catch { /* fall through */ }
   }

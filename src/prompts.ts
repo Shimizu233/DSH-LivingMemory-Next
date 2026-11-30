@@ -314,14 +314,14 @@ const RESUMMARIZE_PROMPT_TEMPLATE = `# 需要重写的记忆
 直接输出 JSON，不要任何其他文字。`;
 
 /** 重写结果的合法原子类型（与 src/atom.js 的 AtomType 对齐）。 */
-const RESUMMARIZE_ATOM_TYPES = Object.freeze([
+const RESUMMARIZE_ATOM_TYPES: readonly any[] = Object.freeze([
   'factual', 'preference', 'relational', 'planned', 'episodic', 'unknown',
 ]);
 
 // ── 注册表（供看板/自定义模板使用）────────────────────────
 
 /** 移植自 prompt_manager.py: PROMPT_REGISTRY（去掉 i18n 字段，保留 id/file/variables）。 */
-const PROMPT_REGISTRY = Object.freeze({
+const PROMPT_REGISTRY: Record<string, any> = Object.freeze({
   group_chat_prompt: {
     id: 'group_chat_prompt',
     name: '群聊记忆总结 Prompt',
@@ -374,7 +374,7 @@ const PROMPT_REGISTRY = Object.freeze({
 });
 
 /** 移植自 prompt_manager.py: PROMPT_CATEGORIES。 */
-const PROMPT_CATEGORIES = Object.freeze({
+const PROMPT_CATEGORIES: Record<string, any> = Object.freeze({
   memory_processing: { name: '记忆处理', description: '控制记忆提取与结构化总结的提示词' },
   system_prompt: { name: '系统提示词', description: '记忆处理器内部使用的系统提示词模板' },
   memory_injection: { name: '记忆注入', description: '向 LLM 上下文注入历史记忆时的说明与提醒文本' },
@@ -382,7 +382,7 @@ const PROMPT_CATEGORIES = Object.freeze({
 });
 
 /** id → 内置模板内容（同 PromptManager 的 get_default_content）。 */
-const BUILTIN_PROMPTS = Object.freeze({
+const BUILTIN_PROMPTS: Record<string, any> = Object.freeze({
   group_chat_prompt: GROUP_CHAT_PROMPT,
   private_chat_prompt: PRIVATE_CHAT_PROMPT,
   memory_system_prompt_base: EXTRACTION_SYSTEM_PROMPT_BASE,
@@ -404,7 +404,7 @@ const BUILTIN_PROMPTS = Object.freeze({
  * @param {Record<string, unknown>} vars
  * @returns {string}
  */
-function fillTemplate(template, vars: any = {}) {
+function fillTemplate(template: any, vars: any = {}) {
   let out = String(template == null ? '' : template);
   for (const [key, value] of Object.entries(vars || {})) {
     out = out.split(`{${key}}`).join(value == null ? '' : String(value));
@@ -414,15 +414,15 @@ function fillTemplate(template, vars: any = {}) {
 }
 
 /** 取内置模板内容；未知 id 返回空串（不抛错，便于降级）。 */
-function getPrompt(promptId, overrides = {}) {
+function getPrompt(promptId: any, overrides: any = {}) {
   if (overrides && typeof overrides[promptId] === 'string') return overrides[promptId];
   return BUILTIN_PROMPTS[promptId] || '';
 }
 
 /** 时间戳 → `YYYY-MM-DD HH:mm`（同上游 datetime.now().strftime("%Y-%m-%d %H:%M")）。 */
-function stamp(ts = null) {
+function stamp(ts: any = null) {
   const d = ts === undefined || ts === null ? new Date() : new Date(ts);
-  const p = (n) => String(n).padStart(2, '0');
+  const p = (n: any) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
@@ -449,8 +449,8 @@ function buildSystemPrompt({ persona, currentDate, basePrompt }: any = {}) {
  * @param {Array<{content?:string, memory?:Record<string, any>}>|string[]} existing
  * @returns {string}
  */
-function renderExistingMemories(existing) {
-  const rows = [];
+function renderExistingMemories(existing: any) {
+  const rows: any = [];
   for (const item of Array.isArray(existing) ? existing : []) {
     const content = typeof item === 'string'
       ? item
@@ -500,8 +500,8 @@ function buildExtractionPrompt({
  * @param {Array<{content?:string, memory?:Record<string, any>}|string>} memories
  * @returns {{system: string, user: string}}
  */
-function buildMergePrompt(memories) {
-  const items = [];
+function buildMergePrompt(memories: any) {
+  const items: any = [];
   for (const [i, mem] of (Array.isArray(memories) ? memories : []).entries()) {
     const row = typeof mem === 'string' ? { content: mem } : (mem || {});
     const meta = row.meta && typeof row.meta === 'object' ? row.meta : {};
@@ -535,8 +535,8 @@ function buildRecallPolicy({ availableTools = '' }: any = {}) {
  * @param {string} title
  * @returns {string} 空内容时返回空串
  */
-function renderContextSection(value, title) {
-  const rows = [];
+function renderContextSection(value: any, title: any) {
+  const rows: any = [];
   for (const item of Array.isArray(value) ? value : (value ? [value] : [])) {
     const text = typeof item === 'string'
       ? item
@@ -581,7 +581,7 @@ function buildResummarizePrompt({ memory, relatedContext = [], existing = [], ov
 }
 
 /** 注入内容：优先人格通道 persona_summary（同 upstream formatting.py）。 */
-function injectionContent(mem) {
+function injectionContent(mem: any) {
   const row = mem && typeof mem === 'object' ? mem : {};
   const meta = row.meta && typeof row.meta === 'object' ? row.meta : (row.metadata || {});
   const personaSummary = typeof meta.persona_summary === 'string' ? meta.persona_summary.trim() : '';
@@ -590,8 +590,8 @@ function injectionContent(mem) {
 }
 
 /** 元数据行（Topics/Participants/Key facts/Source time），同 formatting.py。 */
-function metadataRows(meta) {
-  const rows = [];
+function metadataRows(meta: any) {
+  const rows: any = [];
   const topics = Array.isArray(meta.topics) ? meta.topics.filter(Boolean) : [];
   if (topics.length) rows.push(`Topics: ${topics.join('、')}`);
   const participants = Array.isArray(meta.participants) ? meta.participants.filter(Boolean) : [];
@@ -610,7 +610,7 @@ function metadataRows(meta) {
  * @param {{maxChars?:number, header?:string, footer?:string, maxEntryChars?:number}} [opts]
  * @returns {string} 空数组时返回空串
  */
-function buildInjectionBlock(memories, opts: any = {}) {
+function buildInjectionBlock(memories: any, opts: any = {}) {
   const list = Array.isArray(memories) ? memories : [];
   if (!list.length) return '';
   const maxChars = Number(opts.maxChars) > 0 ? Number(opts.maxChars) : 6000;
@@ -620,7 +620,7 @@ function buildInjectionBlock(memories, opts: any = {}) {
   const header = `${MEMORY_INJECTION_HEADER_TAG}\n${headerBody}\n\n`;
   const footer = `\n\n${footerBody}\n${MEMORY_INJECTION_FOOTER_TAG}`;
 
-  const entries = [];
+  const entries: any = [];
   for (const [i, mem] of list.entries()) {
     const row = typeof mem === 'string' ? { content: mem } : (mem || {});
     const memory = row.memory && typeof row.memory === 'object' ? row.memory : row;
@@ -631,7 +631,7 @@ function buildInjectionBlock(memories, opts: any = {}) {
     const importance = Math.min(1, Math.max(0, rawImportance));
     const ts = normalizeTimestampSeconds(memory.created_at || meta.create_time || row.created_at);
     const timePart = ts ? `, Memory write time: ${stamp(Number(ts) * 1000)}` : '';
-    const lines = [`记忆 #${i + 1} / Memory #${i + 1} (Importance: ${importance.toFixed(2)})${timePart}`];
+    const lines: any = [`记忆 #${i + 1} / Memory #${i + 1} (Importance: ${importance.toFixed(2)})${timePart}`];
     const rows = metadataRows(meta);
     if (rows.length) lines.push(rows.join(' | '));
     let content = injectionContent(memory);
@@ -647,7 +647,7 @@ function buildInjectionBlock(memories, opts: any = {}) {
 
   // 超出总预算时按顺序截断 body（同 upstream）
   const budget = Math.max(0, maxChars - header.length - footer.length);
-  const clipped = [];
+  const clipped: any = [];
   let used = 0;
   for (const entry of entries) {
     const sep = clipped.length ? 2 : 0;

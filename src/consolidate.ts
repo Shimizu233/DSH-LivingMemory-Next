@@ -28,7 +28,7 @@ const llm = require('./llm');
 const { tokenizeForIndex } = require('./jieba');
 const { writePatrolLog } = require('./decay');
 
-const DEDUPE_STATUSES = Object.freeze(['active', 'dormant']);
+const DEDUPE_STATUSES: readonly any[] = Object.freeze(['active', 'dormant']);
 let consolidationRunning = false;
 const DEFAULT_SCAN_LIMIT = 500;
 // 数值冲突只在「量词/时间语境」下成立：3点 vs 4点算矛盾，第3条 vs 第4条不算
@@ -37,35 +37,35 @@ const NUMERIC_CONTEXT = /[点时秒分日月年天号岁元块个人次楼层座
 // details 只留前若干条，避免一次整理把上百条明细带进响应/日志
 const DETAIL_LIMIT = 50;
 // 矛盾检测的极性词（按「概念」分组：同一概念上出现相反极性即视为冲突）
-const POLARITY_CONCEPTS = Object.freeze({
+const POLARITY_CONCEPTS: Record<string, any> = Object.freeze({
   like: { positive: ['喜欢', '爱吃', '爱喝', '爱'], negative: ['不喜欢', '不爱', '讨厌', '讨厌吃', '讨厌去'] },
   want: { positive: ['想要', '要'], negative: ['不要', '不想', '不想要'] },
   approve: { positive: ['同意', '支持'], negative: ['反对'] },
   exist: { positive: ['是', '在'], negative: ['不是', '不在'] },
   ability: { positive: ['会'], negative: ['不会'] },
 });
-const ALL_POLARITY_MARKERS = Object.freeze(
-  Object.values(POLARITY_CONCEPTS).flatMap((group) => [...group.negative, ...group.positive]),
+const ALL_POLARITY_MARKERS: readonly string[] = Object.freeze(
+  Object.values(POLARITY_CONCEPTS).flatMap((group: any) => [...group.negative, ...group.positive]),
 );
 // 负向标记优先匹配并从句子里剔除，避免「不喜欢」又被算成「喜欢」
-const NEGATIVE_MARKERS = Object.freeze(
-  Object.values(POLARITY_CONCEPTS).flatMap((group) => group.negative),
+const NEGATIVE_MARKERS: readonly string[] = Object.freeze(
+  Object.values(POLARITY_CONCEPTS).flatMap((group: any) => group.negative),
 );
 
-const noopLogger = { debug() {}, info() {}, warn() {}, error() {} };
+const noopLogger: any = { debug() {}, info() {}, warn() {}, error() {} };
 
-function num(value, fallback) {
+function num(value: any, fallback: any) {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
 
-function clamp01(n) {
+function clamp01(n: any) {
   const v = Number(n);
   if (!Number.isFinite(v)) return 0;
   return Math.min(1, Math.max(0, v));
 }
 
-function tokenSetOf(row) {
+function tokenSetOf(row: any) {
   if (row && typeof row.content_tokens === 'string' && row.content_tokens) {
     return new Set(row.content_tokens.split(' ').filter(Boolean));
   }
@@ -73,7 +73,7 @@ function tokenSetOf(row) {
 }
 
 /** 字符二元组（中文短文本的词面兜底，同 upstream 的 CJK bigram 思路）。 */
-function bigramSet(text) {
+function bigramSet(text: any) {
   const chars = String(text || '').replace(/[\s\p{P}]/gu, '');
   const out = new Set();
   if (chars.length < 2) {
@@ -84,7 +84,7 @@ function bigramSet(text) {
   return out;
 }
 
-function jaccard(a, b) {
+function jaccard(a: any, b: any) {
   if (!a || !b || !a.size || !b.size) return 0;
   let intersection = 0;
   for (const item of a) if (b.has(item)) intersection += 1;
@@ -96,7 +96,7 @@ function jaccard(a, b) {
  * 两条记忆的相似度：向量余弦优先，词面 Jaccard 与字符二元组兜底，取最大。
  * @returns {{similarity:number, cosine:number, jaccard:number, bigram:number}}
  */
-function pairSimilarity(a, b, precomputed) {
+function pairSimilarity(a: any, b: any, precomputed: any) {
   let cosine = 0;
   if (a.vector && b.vector) {
     try {
@@ -120,7 +120,7 @@ function pairSimilarity(a, b, precomputed) {
 }
 
 /** 宽松 JSON 解析：兼容 hydrate 前后的行（entities/meta 可能是字符串）。 */
-function parseJsonish(value) {
+function parseJsonish(value: any) {
   if (value && typeof value === 'object') return value;
   if (typeof value === 'string' && value) {
     try {
@@ -133,7 +133,7 @@ function parseJsonish(value) {
 }
 
 /** 结构化属性（若调用方/上游在 meta 里存了 entity/attribute/value）。 */
-function structuredAttribute(row) {
+function structuredAttribute(row: any) {
   const meta = parseJsonish(row?.meta) || {};
   const entity = meta.entity ?? meta.subject;
   const attribute = meta.attribute ?? meta.key ?? meta.predicate;
@@ -143,8 +143,8 @@ function structuredAttribute(row) {
 }
 
 /** 记忆的实体集合（entities 列 + meta.topics/participants 兜底）。 */
-function entitiesOf(row) {
-  const list = [];
+function entitiesOf(row: any) {
+  const list: any = [];
   const entities = parseJsonish(row?.entities);
   if (Array.isArray(entities)) list.push(...entities);
   const meta = parseJsonish(row?.meta) || {};
@@ -158,15 +158,15 @@ function entitiesOf(row) {
  * 再在剩余文本里找正向标记。
  * @returns {{positive:string[], negative:string[]}}
  */
-function polarityMarkers(text) {
+function polarityMarkers(text: any) {
   let rest = String(text || '');
-  const negative = [];
+  const negative: any = [];
   for (const marker of NEGATIVE_MARKERS) {
     if (!rest.includes(marker)) continue;
     negative.push(marker);
     rest = rest.split(marker).join('');
   }
-  const positive = [];
+  const positive: any = [];
   for (const marker of ALL_POLARITY_MARKERS) {
     if (NEGATIVE_MARKERS.includes(marker)) continue;
     if (rest.includes(marker)) positive.push(marker);
@@ -178,10 +178,10 @@ function polarityMarkers(text) {
  * 提取文本里的数字及其「是否有量词/时间语境」。
  * @returns {Array<{value:string, contextual:boolean}>}
  */
-function numbersWithContext(text) {
-  const out = [];
+function numbersWithContext(text: any) {
+  const out: any = [];
   const re = /\d+(?:\.\d+)?/gu;
-  let match;
+  let match: any;
   while ((match = re.exec(text)) !== null) {
     const after = text.slice(match.index + match[0].length, match.index + match[0].length + 2);
     const before = text.slice(Math.max(0, match.index - 1), match.index);
@@ -202,23 +202,23 @@ function numbersWithContext(text) {
  * @returns {{tokens:Set<string>, bigrams:Set<string>, entities:string[], polarity:Record<string, any>,
  *            core:Set<string>, text:string, skeleton:string, numbers:string}}
  */
-function rowFeatures(row, cache) {
+function rowFeatures(row: any, cache: any) {
   const id = row?.id === undefined ? null : Number(row.id);
   if (cache && id !== null && cache.has(id)) return cache.get(id);
 
   const text = String(row?.content || '');
   const tokens = tokenSetOf(row) as Set<string>;
   const entities: any[] = entitiesOf(row);
-  const canonicalEntities: any[] = entities.map((entity) => graph.canonicalize(entity));
+  const canonicalEntities: any[] = entities.map((entity: any) => graph.canonicalize(entity));
   const polarity = polarityMarkers(text);
   const core = new Set();
   for (const token of tokens) {
-    if (ALL_POLARITY_MARKERS.some((marker) => marker === token || token.includes(marker))) continue;
-    if (canonicalEntities.some((entity) => entity && (entity === token
+    if (ALL_POLARITY_MARKERS.some((marker: any) => marker === token || token.includes(marker))) continue;
+    if (canonicalEntities.some((entity: any) => entity && (entity === token
       || entity.includes(token) || token.includes(entity)))) continue;
     core.add(token);
   }
-  const features = {
+  const features: any = {
     tokens,
     bigrams: bigramSet(text),
     entities,
@@ -236,7 +236,7 @@ function rowFeatures(row, cache) {
 }
 
 /** 去掉极性词与实体词后的「核心内容词」，用来判断两句话是否在说同一件事。 */
-function coreTokens(row, cache) {
+function coreTokens(row: any, cache: any) {
   return rowFeatures(row, cache).core;
 }
 
@@ -251,7 +251,7 @@ function coreTokens(row, cache) {
  * @param {{minOverlap?:number, cache?:Map}} [opts]
  * @returns {{contradicts:boolean, reason:string|null, entity:string|null}}
  */
-function detectContradiction(a, b, { minOverlap = 0.5, cache = null }: any = {}) {
+function detectContradiction(a: any, b: any, { minOverlap = 0.5, cache = null }: any = {}) {
   const minOverlapValue = clamp01(minOverlap);
   // 1) 结构化属性：同 entity + 同 attribute、不同 value
   const attrA = structuredAttribute(a);
@@ -265,18 +265,18 @@ function detectContradiction(a, b, { minOverlap = 0.5, cache = null }: any = {})
 
   const fa = rowFeatures(a, cache);
   const fb = rowFeatures(b, cache);
-  const sharedEntities = fa.canonicalEntities.filter((entity) => entity && fb.canonicalEntities.includes(entity));
-  const sharedCore = [...fa.core].filter((token) => fb.core.has(token));
+  const sharedEntities = fa.canonicalEntities.filter((entity: any) => entity && fb.canonicalEntities.includes(entity));
+  const sharedCore = [...fa.core].filter((token: any) => fb.core.has(token));
 
   // 2) 极性冲突：同一概念相反极性 + 共享核心内容词（说明在说同一件事）
   if (sharedCore.length) {
     const overlap = jaccard(fa.tokens, fb.tokens);
     if (sharedEntities.length || overlap >= minOverlapValue) {
       for (const [concept, group] of Object.entries(POLARITY_CONCEPTS)) {
-        const aPositive = fa.polarity.positive.some((marker) => group.positive.includes(marker));
-        const aNegative = fa.polarity.negative.some((marker) => group.negative.includes(marker));
-        const bPositive = fb.polarity.positive.some((marker) => group.positive.includes(marker));
-        const bNegative = fb.polarity.negative.some((marker) => group.negative.includes(marker));
+        const aPositive = fa.polarity.positive.some((marker: any) => group.positive.includes(marker));
+        const aNegative = fa.polarity.negative.some((marker: any) => group.negative.includes(marker));
+        const bPositive = fb.polarity.positive.some((marker: any) => group.positive.includes(marker));
+        const bNegative = fb.polarity.negative.some((marker: any) => group.negative.includes(marker));
         if ((aPositive && bNegative) || (aNegative && bPositive)) {
           return { contradicts: true, reason: `polarity:${concept}`, entity: sharedEntities[0] || null };
         }
@@ -287,7 +287,7 @@ function detectContradiction(a, b, { minOverlap = 0.5, cache = null }: any = {})
   // 3) 数值冲突：除数字外完全相同 + 数字带量词/时间语境（避免把序号差异当矛盾）
   if (fa.numbers && fb.numbers && fa.numbers !== fb.numbers && fa.skeleton === fb.skeleton) {
     const aligned = fa.numberList.length === fb.numberList.length
-      && fa.numberList.every((item, index) => item.contextual && fb.numberList[index].contextual);
+      && fa.numberList.every((item: any, index: any) => item.contextual && fb.numberList[index].contextual);
     if (aligned) return { contradicts: true, reason: 'numeric', entity: sharedEntities[0] || null };
   }
 
@@ -295,7 +295,7 @@ function detectContradiction(a, b, { minOverlap = 0.5, cache = null }: any = {})
 }
 
 /** 保留哪一条：importance 高者；相同则 last_accessed_at 新者；再退到 id 小者。 */
-function pickKeeper(a, b) {
+function pickKeeper(a: any, b: any) {
   const impA = clamp01(Number(a.importance) || 0);
   const impB = clamp01(Number(b.importance) || 0);
   if (Math.abs(impA - impB) > 1e-6) return impA > impB ? a : b;
@@ -315,7 +315,7 @@ function pickKeeper(a, b) {
  * @returns {{merged:number, superseded:number, edgesAdded:number, scanned:number,
  *            groups:number, totalSuperseded:number, details:object}}
  */
-function consolidate(db, cfg: any = {}, { nowSec, limit, logger, dryRun = false }: any = {}) {
+function consolidate(db: any, cfg: any = {}, { nowSec, limit, logger, dryRun = false }: any = {}) {
   if (consolidationRunning) return { skipped: true, reason: 'already_running' };
   consolidationRunning = true;
   try {
@@ -325,7 +325,7 @@ function consolidate(db, cfg: any = {}, { nowSec, limit, logger, dryRun = false 
   }
 }
 
-function consolidateUnsafe(db, cfg: any = {}, { nowSec, limit, logger, dryRun = false }: any = {}) {
+function consolidateUnsafe(db: any, cfg: any = {}, { nowSec, limit, logger, dryRun = false }: any = {}) {
   const log = logger || noopLogger;
   const now = num(nowSec, dbm.nowSec());
   const maxRows = Math.max(1, num(limit, num(cfg.consolidateScanLimit, DEFAULT_SCAN_LIMIT)));
@@ -339,11 +339,11 @@ function consolidateUnsafe(db, cfg: any = {}, { nowSec, limit, logger, dryRun = 
       WHERE status IN (${placeholders})
       ORDER BY updated_at DESC, id DESC
       LIMIT ?`).all(...DEDUPE_STATUSES, maxRows)
-    .map((row) => dbm.hydrate(row));
+    .map((row: any) => dbm.hydrate(row));
 
   if (num(cfg.consolidateMinAgeDays, 0) > 0) {
     const cutoff = now - num(cfg.consolidateMinAgeDays, 0) * 86400;
-    rows = rows.filter((row) => Number(row.created_at || 0) <= cutoff);
+    rows = rows.filter((row: any) => Number(row.created_at || 0) <= cutoff);
   }
 
   const precomputed = new Map();
@@ -357,7 +357,7 @@ function consolidateUnsafe(db, cfg: any = {}, { nowSec, limit, logger, dryRun = 
     groups.get(key).push(row);
   }
 
-  const result = {
+  const result: any = {
     merged: 0,
     superseded: 0,
     edgesAdded: 0,
@@ -368,7 +368,7 @@ function consolidateUnsafe(db, cfg: any = {}, { nowSec, limit, logger, dryRun = 
   };
   const supersededIds = new Set();
   const mergedInto = new Map(); // loserId -> keeperId
-  const pairs = [];
+  const pairs: any = [];
 
   for (const [groupKey, groupRows] of groups) {
     for (let i = 0; i < groupRows.length; i++) {
@@ -382,7 +382,7 @@ function consolidateUnsafe(db, cfg: any = {}, { nowSec, limit, logger, dryRun = 
     }
   }
   // 相似度高的先处理，避免先把弱相似对合并掉、强重复反而留下两条
-  pairs.sort((x, y) => y.similarity.similarity - x.similarity.similarity);
+  pairs.sort((x: any, y: any) => y.similarity.similarity - x.similarity.similarity);
 
   for (const { a, b, similarity } of pairs) {
     const isDuplicate = similarity.similarity >= dedupeThreshold;
@@ -431,7 +431,7 @@ function consolidateUnsafe(db, cfg: any = {}, { nowSec, limit, logger, dryRun = 
         merged_into: keeper.id,
         meta: loserMeta,
       });
-    } catch (e) {
+    } catch (e: any) {
       log.warn(`[consolidate] 合并失败 ${loser.id} → ${keeper.id}: ${e.message}`);
     }
   }
@@ -439,7 +439,7 @@ function consolidateUnsafe(db, cfg: any = {}, { nowSec, limit, logger, dryRun = 
   // 矛盾检测：剩下的（未被合并）记忆之间比较。
   // 大实体簇（例如所有人都提到同一个项目名）会退化成 O(n²)，所以按时间取最近
   // contradictMaxGroup 条并给总比较次数封顶，宁可漏判也不让夜间任务失控。
-  const alive = rows.filter((row) => !supersededIds.has(row.id));
+  const alive = rows.filter((row: any) => !supersededIds.has(row.id));
   const entityIndex = new Map();
   for (const row of alive) {
     for (const entity of entitiesOf(row)) {
@@ -452,13 +452,13 @@ function consolidateUnsafe(db, cfg: any = {}, { nowSec, limit, logger, dryRun = 
 
   const maxGroup = Math.max(2, num(cfg.contradictMaxGroup, 60));
   const maxPairs = Math.max(0, num(cfg.contradictMaxPairs, 5000));
-  const contradictionPairs = [];
+  const contradictionPairs: any = [];
   const seenPair = new Set();
   let comparisons = 0;
   for (const [, allMembers] of entityIndex) {
     if (allMembers.length < 2) continue;
     const members = allMembers.length > maxGroup
-      ? [...allMembers].sort((x, y) => Number(y.created_at || 0) - Number(x.created_at || 0)).slice(0, maxGroup)
+      ? [...allMembers].sort((x: any, y: any) => Number(y.created_at || 0) - Number(x.created_at || 0)).slice(0, maxGroup)
       : allMembers;
     for (let i = 0; i < members.length; i++) {
       for (let j = i + 1; j < members.length; j++) {
@@ -503,15 +503,15 @@ function consolidateUnsafe(db, cfg: any = {}, { nowSec, limit, logger, dryRun = 
     if (dryRun) continue;
     try {
       dbm.updateMemory(db, older.id, { status: 'superseded', meta });
-    } catch (e) {
+    } catch (e: any) {
       log.warn(`[consolidate] 矛盾标记失败 ${older.id}: ${e.message}`);
     }
   }
 
   // 语义边补齐：同实体邻居连边 + 「相近但不重复」连 similar_to
-  const aliveById = new Map(alive.map((row) => [row.id, row]));
+  const aliveById = new Map(alive.map((row: any) => [row.id, row]));
   const edgePairs = new Map(); // pairKey -> {a, b, relationType, entity}
-  const addEdgePair = (a, b, relationType, entity) => {
+  const addEdgePair = (a: any, b: any, relationType: any, entity: any) => {
     if (a.id === b.id) return;
     if (supersededIds.has(a.id) || supersededIds.has(b.id)) return;
     const key = `${Math.min(a.id, b.id)}-${Math.max(a.id, b.id)}-${relationType}`;
@@ -572,7 +572,7 @@ function consolidateUnsafe(db, cfg: any = {}, { nowSec, limit, logger, dryRun = 
       if (result.details.edges.length < DETAIL_LIMIT) {
         result.details.edges.push({ source: a.id, target: b.id, relationType, entity });
       }
-    } catch (e) {
+    } catch (e: any) {
       log.warn(`[consolidate] 语义边写入失败 ${a.id}→${b.id}: ${e.message}`);
     }
   }

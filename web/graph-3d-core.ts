@@ -175,14 +175,14 @@ const PARENTS: Record<string, string[]> = {
 const MAX_ARMS = 5;
 
 /* 形态轮换表：按社区 id 取模轮转，让相邻星系长得不一样。 */
-const GALAXY_CYCLE = [1, 2, 3, 4, 5, 1, 2, 3, 4, 2, 5];
+const GALAXY_CYCLE: any = [1, 2, 3, 4, 5, 1, 2, 3, 4, 2, 5];
 
 /* ----------------------------------------------------------------
    prepareGraph — 把快照摊平成布局用的索引结构
    ---------------------------------------------------------------- */
-export function prepareGraph(snapshot: GraphSnapshot): PreparedGraph {
+export function prepareGraph(this: any, snapshot: GraphSnapshot): PreparedGraph {
   const typeSizes: Record<string, number> = { person: 3.6, topic: 1.8, summary: 1.2, fact: 0.65, other: 1 };
-  const nodes: LayoutNode[] = snapshot.nodes.map(node => ({
+  const nodes: LayoutNode[] = snapshot.nodes.map((node: any) => ({
     ...node,
     id: Number(node.id),
     pulsar: 0,
@@ -191,11 +191,11 @@ export function prepareGraph(snapshot: GraphSnapshot): PreparedGraph {
     size: (typeSizes[node.type || ""] || typeSizes.other) *
       (1 + Math.min(0.3, Math.log1p(Number(node.memory_count || 0) + Number(node.degree || 0)) * 0.04)),
   }));
-  const nodeIndex = new Map(nodes.map((node, index) => [node.id, index] as [number, number]));
+  const nodeIndex = new Map(nodes.map((node: any, index: any) => [node.id, index] as [number, number]));
 
   /* 同一条 (source, target, relation_type) 去重后累加权重。 */
   const links: LayoutLink[] = [], linkIndex = new Map<string, number>();
-  const adjacency: number[][] = nodes.map(() => []);
+  const adjacency: number[][] = nodes.map((): number[] => []);
   const memoryNodes = new Map<number, Set<number>>(), memoryLinks = new Map<number, Set<number>>();
   for (const edge of snapshot.edges) {
     const source = nodeIndex.get(Number(edge.source)), target = nodeIndex.get(Number(edge.target));
@@ -233,14 +233,14 @@ export function prepareGraph(snapshot: GraphSnapshot): PreparedGraph {
     const importance = Number(memory.importance || 0) / (memory.importance_scale === "display" ? 10 : 1);
     if (importance < 0.8) continue;
     const content = [...(memoryNodes.get(Number(memory.memory_id)) || [])]
-      .filter(index => nodes[index].type === "fact" || nodes[index].type === "summary");
+      .filter((index: any) => nodes[index].type === "fact" || nodes[index].type === "summary");
     /* 一条记忆有 summary 就挂在 summary 上（它是内容的代表），否则退到第一个 fact。 */
-    const index = content.find(index => nodes[index].type === "summary") ?? content[0];
+    const index = content.find((index: any) => nodes[index].type === "summary") ?? content[0];
     if (index !== undefined) nodes[index].pulsar = Math.max(nodes[index].pulsar, Math.min(1, importance));
   }
 
   /* 标签名额按记忆数排，其次按权重；社区内再按 labelOrder 取前十几个。 */
-  const labelOrder = nodes.map((_, index) => index).sort((a, b) =>
+  const labelOrder = nodes.map((_: any, index: any) => index).sort((a: any, b: any) =>
     Number(nodes[b].memory_count || 0) - Number(nodes[a].memory_count || 0) ||
     Number(nodes[b].weight || 0) - Number(nodes[a].weight || 0));
 
@@ -254,7 +254,7 @@ export function prepareGraph(snapshot: GraphSnapshot): PreparedGraph {
      1. Worker 按树的拓扑序分配旋臂与半径（父先于子定位）；
      2. 主线程的 MemoryGravity 沿树传播位移，保证子节点跟着父节点转。
    ---------------------------------------------------------------- */
-export function buildMemoryHierarchy(graph: PreparedGraph, communityIds: Uint16Array | Int32Array, hubs: Uint32Array): MemoryHierarchy {
+export function buildMemoryHierarchy(this: any, graph: PreparedGraph, communityIds: Uint16Array | Int32Array, hubs: Uint32Array): MemoryHierarchy {
   const parents = new Int32Array(graph.nodes.length).fill(-1), roots = new Set<number>(hubs);
   for (let i = 0; i < graph.nodes.length; i++) {
     if (roots.has(i)) continue;
@@ -274,7 +274,7 @@ export function buildMemoryHierarchy(graph: PreparedGraph, communityIds: Uint16A
     parents[i] = parent;
   }
   /* 拓扑序：hub 先，其余按类型分层（person → topic → summary → fact），同层按下标。 */
-  const order = new Uint32Array([...hubs, ...graph.nodes.map((_, i) => i).filter(i => !roots.has(i)).sort((a, b) =>
+  const order = new Uint32Array([...hubs, ...graph.nodes.map((_: any, i: any) => i).filter((i: any) => !roots.has(i)).sort((a: any, b: any) =>
     (TYPE_ORDER[graph.nodes[a].type || ""] ?? TYPE_ORDER.other) - (TYPE_ORDER[graph.nodes[b].type || ""] ?? TYPE_ORDER.other) || a - b)]);
   const childCounts = new Uint32Array(graph.nodes.length);
   for (const parent of parents) if (parent >= 0) childCounts[parent]++;
@@ -291,17 +291,17 @@ export function buildMemoryHierarchy(graph: PreparedGraph, communityIds: Uint16A
      ④ 把节点铺到盘面的螺旋上（每一形一套角度/高度公式）
      ⑤ 用 d3-force-3d 只做微调（强锚定 x/y/z，不让它把旋臂揉散）
    ---------------------------------------------------------------- */
-export function createSimulation(graph: PreparedGraph): SimulationResult {
+export function createSimulation(this: any, graph: PreparedGraph): SimulationResult {
   /* ── ① 社区分组与中心排布 ─────────────────────────────── */
   const groups = new Map<number, CommunityGroup>();
-  graph.nodes.forEach((node, index) => {
+  graph.nodes.forEach((node: any, index: any) => {
     const id = node.community as number;
     if (!groups.has(id)) groups.set(id, { id, members: [], radius: 0, x: 0, y: 0, z: 0, hub: -1, galaxyType: 0, arms: 1, spiral: false });
     groups.get(id)!.members.push(index);
   });
-  const communities = [...groups.values()].sort((a, b) => a.id - b.id);
+  const communities = [...groups.values()].sort((a: any, b: any) => a.id - b.id);
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-  communities.forEach((group, index) => {
+  communities.forEach((group: any, index: any) => {
     group.radius = 48 + Math.sqrt(group.members.length) * 22;
     /* 黄金角球面（Fibonacci sphere）：社区中心均匀铺在一颗球壳上。 */
     const height = 2 * ((index * Math.SQRT2) % 1) - 1;
@@ -313,13 +313,13 @@ export function createSimulation(graph: PreparedGraph): SimulationResult {
     /* 主星系（id=0）钉死在原点，视角一转画面不会整体漂走。 */
     if (index === 0) Object.assign(group, { fx: 0, fy: 0, fz: 0 });
     /* 成员排序：person 优先，其次权重，最后下标。hub 就是这个社区的中心星。 */
-    group.members.sort((a, b) => {
+    group.members.sort((a: any, b: any) => {
       const aStar = graph.nodes[a].type === "person" ? 1 : 0, bStar = graph.nodes[b].type === "person" ? 1 : 0;
       return bStar - aStar || Number(graph.nodes[b].weight || 0) - Number(graph.nodes[a].weight || 0) || a - b;
     });
     group.hub = group.members[0];
     /* 节点多且有真实连边的社区才配得上旋臂；零星几个点的社区退化为团簇。 */
-    group.spiral = group.members.length >= 80 && group.members.some(i => graph.adjacency[i].some(edgeIndex => {
+    group.spiral = group.members.length >= 80 && group.members.some((i: any) => graph.adjacency[i].some((edgeIndex: any) => {
       const edge = graph.links[edgeIndex];
       return edge.source !== edge.target && edge.weight > 0;
     }));
@@ -345,7 +345,7 @@ export function createSimulation(graph: PreparedGraph): SimulationResult {
     if (!communityLinkMap.has(key)) communityLinkMap.set(key, { source, target, weight: 0 });
     communityLinkMap.get(key)!.weight += link.weight;
   }
-  const communityLinks = [...communityLinkMap.values()];
+  const communityLinks: any = [...communityLinkMap.values()];
 
   /* 只迭代 100 步且强度很小：这里要的是「别撞在一起」，不是力导向收敛。 */
   if (communities.length > 1) {
@@ -362,8 +362,8 @@ export function createSimulation(graph: PreparedGraph): SimulationResult {
   }
 
   /* ── ③ 记忆树 ─────────────────────────────────────────── */
-  const communityIds = new Uint16Array(graph.nodes.map(node => node.community as number));
-  const hubs = new Uint32Array(communities.map(group => group.hub));
+  const communityIds = new Uint16Array(graph.nodes.map((node: any) => node.community as number));
+  const hubs = new Uint32Array(communities.map((group: any) => group.hub));
   const hierarchy = buildMemoryHierarchy(graph, communityIds, hubs);
   const { parents, order, childCounts } = hierarchy;
 
@@ -493,7 +493,7 @@ export function createSimulation(graph: PreparedGraph): SimulationResult {
   /* ── ⑤ 微调仿真 ───────────────────────────────────────── */
   /* 力全部调得很轻：锚定强度 0.55 远大于斥力，结果就是 home 附近的一次轻微松弛。
      节点越多迭代越少（150 → 60），大图不至于卡住 Worker。 */
-  const links = graph.links.map(link => ({ ...link }));
+  const links = graph.links.map((link: any) => ({ ...link }));
   const iterations = Math.max(60, 150 - Math.floor(nodes.length / 30));
   const simulation = forceSimulation(nodes as any, 3).stop()
     .alphaDecay(1 - Math.pow(0.001, 1 / iterations))
@@ -527,14 +527,14 @@ export function createSimulation(graph: PreparedGraph): SimulationResult {
        —— 概览里只要有代表性的骨架，别把所有密集边都画出来；
      · 跨社区边：剩下全部。
    ---------------------------------------------------------------- */
-export function communityRelations(graph: PreparedGraph, nodes: SimNode[], communityCount: number, parents: Int32Array) {
-  const local: number[][] = Array.from({ length: communityCount }, () => []), remaining: number[] = [];
+export function communityRelations(this: any, graph: PreparedGraph, nodes: SimNode[], communityCount: number, parents: Int32Array) {
+  const local: number[][] = Array.from({ length: communityCount }, (): number[] => []), remaining: number[] = [];
   const degree = new Uint8Array(nodes.length), sizes = new Uint32Array(communityCount);
   for (const node of nodes) sizes[node.community]++;
-  const budgets = Uint8Array.from(sizes, size => Math.min(120, Math.max(12, Math.floor(Math.sqrt(size) * 5))));
+  const budgets = Uint8Array.from(sizes, (size: any) => Math.min(120, Math.max(12, Math.floor(Math.sqrt(size) * 5))));
   /* 树边（父子关系线）优先：它们是记忆结构的骨架，比普通边更该出现在概览里。 */
   const tree = (link: LayoutLink) => parents[link.source] === link.target || parents[link.target] === link.source;
-  const ranked = graph.links.map((_, index) => index).sort((a, b) =>
+  const ranked = graph.links.map((_: any, index: any) => index).sort((a: any, b: any) =>
     Number(tree(graph.links[b])) - Number(tree(graph.links[a])) || graph.links[b].weight - graph.links[a].weight || a - b);
   for (const index of ranked) {
     const link = graph.links[index];
@@ -547,10 +547,10 @@ export function communityRelations(graph: PreparedGraph, nodes: SimNode[], commu
   }
   const overview = local.flat(), ranges = new Uint32Array(communityCount * 2);
   let start = 0;
-  local.forEach((indices, community) => { ranges.set([start, indices.length], community * 2); start += indices.length; });
+  local.forEach((indices: any, community: any) => { ranges.set([start, indices.length], community * 2); start += indices.length; });
 
   const indices = new Uint32Array(graph.links.length * 2);
-  overview.concat(remaining).forEach((index, position) => {
+  overview.concat(remaining).forEach((index: any, position: any) => {
     const link = graph.links[index];
     indices[position * 2] = link.source;
     indices[position * 2 + 1] = link.target;

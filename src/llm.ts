@@ -107,7 +107,7 @@ async function postJson(
  * @param {string} o.apiKey
  * @param {Array<{role:string,content:string}>} o.messages
  */
-async function chat({ baseUrl, model, apiKey, messages, temperature = 0.2, maxTokens = 4096, extraBody = null, timeoutMs, signal }) {
+async function chat({ baseUrl, model, apiKey, messages, temperature = 0.2, maxTokens = 4096, extraBody = null, timeoutMs, signal }: any) {
   const url = joinUrl(baseUrl, '/chat/completions');
   // extraBody 原样合并（放在前面，保证 model/messages/max_tokens 这些核心字段不被意外覆盖）；
   // 典型用途：部分 OpenAI 兼容端点的 `enable_thinking: false`。
@@ -134,9 +134,9 @@ async function chat({ baseUrl, model, apiKey, messages, temperature = 0.2, maxTo
  * @param {string|string[]|null|undefined} value
  * @returns {string[]} 至少返回一项（没有配置时返回 [DEFAULT_BASE_URL]）
  */
-function endpointList(value) {
+function endpointList(value: any) {
   const raw = Array.isArray(value) ? value : [value];
-  const out = [];
+  const out: any = [];
   for (const item of raw) {
     const url = String(item ?? '').trim();
     if (!url) continue;
@@ -163,16 +163,16 @@ function endpointList(value) {
  * @param {object} opts - 透传给 chat 的参数；其中 baseUrl 会被逐个替换
  * @param {{retries?:number, onEndpointFail?:(info:{baseUrl:string, error:Error})=>void}} [config]
  */
-async function chatRetry(opts, { retries = 2, onEndpointFail = null }: { retries?: number; onEndpointFail?: ((info: { baseUrl: string; error: Error }) => void) | null } = {}) {
+async function chatRetry(opts: any, { retries = 2, onEndpointFail = null }: { retries?: number; onEndpointFail?: ((info: { baseUrl: string; error: Error }) => void) | null } = {}) {
   const { baseUrls: _ignoredUrls, retries: _ignoredRetries, onEndpointFail: _ignoredHook, ...requestOpts } = opts || {};
   const endpoints = endpointList((opts as any)?.baseUrls ?? (opts as any)?.baseUrl);
-  let lastErr;
+  let lastErr: any;
   for (const [endpointIndex, baseUrl] of endpoints.entries()) {
     for (let i = 0; i <= retries; i++) {
       try {
         // 只透传 chat 认识的请求字段：baseUrls / retries 这类控制项绝不能进响应体
         return await chat({ ...requestOpts, baseUrl });
-      } catch (e) {
+      } catch (e: any) {
         lastErr = e;
         if (opts?.signal?.aborted) throw e;
         if (i === retries) break;
@@ -198,13 +198,13 @@ async function chatRetry(opts, { retries = 2, onEndpointFail = null }: { retries
  * 只有在**拿到文本**之后才解析 JSON —— 端点可用但输出不是 JSON 时，
  * 换端点重发不会更聪明，那种情况应当直接失败让上层重试抽取。
  */
-async function chatJson(opts) {
+async function chatJson(opts: any) {
   const { onEndpointFail = null, retries = 2, ...chatOpts } = opts || {};
   const { content, usage } = await chatRetry(chatOpts, { retries, onEndpointFail });
   return { value: parseJsonLoose(content), content, usage };
 }
 
-function parseJsonLoose(text) {
+function parseJsonLoose(text: any) {
   const s = String(text || '').trim();
   const fenced = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const body = fenced ? fenced[1] : s;
@@ -238,12 +238,12 @@ function parseJsonLoose(text) {
 }
 
 /** 批量 embedding；返回 number[][]（Float32 化见 toBlob）。 */
-async function embed({ baseUrl, model, apiKey, input, timeoutMs, signal }) {
+async function embed({ baseUrl, model, apiKey, input, timeoutMs, signal }: any) {
   const url = joinUrl(baseUrl, '/embeddings');
   const payload = await postJson(url, { model, input }, { apiKey, timeoutMs, signal });
   const data = payload?.data;
   if (!Array.isArray(data)) throw new LlmError('embedding 响应缺少 data', { code: 'bad_shape' });
-  return data.map((d) => d.embedding);
+  return data.map((d: any) => d.embedding);
 }
 
 /**
@@ -257,7 +257,7 @@ async function embed({ baseUrl, model, apiKey, input, timeoutMs, signal }) {
  * @param {number} [o.topN]
  * @returns {Promise<Array<{index:number, score:number}>>} score 为 0..1 的相关度
  */
-async function rerank({ baseUrl, model, apiKey, query, documents, topN = 20, timeoutMs, signal }) {
+async function rerank({ baseUrl, model, apiKey, query, documents, topN = 20, timeoutMs, signal }: any) {
   if (!Array.isArray(documents) || documents.length === 0) return [];
   const url = joinUrl(baseUrl, '/rerank');
   const payload = await postJson(url, {
@@ -270,27 +270,27 @@ async function rerank({ baseUrl, model, apiKey, query, documents, topN = 20, tim
   const results = payload?.results;
   if (!Array.isArray(results)) throw new LlmError('rerank 响应缺少 results', { code: 'bad_shape', body: JSON.stringify(payload).slice(0, 400) });
   return results
-    .map((r) => ({ index: Number(r.index), score: clamp01(Number(r.relevance_score ?? r.score ?? 0)) }))
-    .filter((r) => Number.isFinite(r.index));
+    .map((r: any) => ({ index: Number(r.index), score: clamp01(Number(r.relevance_score ?? r.score ?? 0)) }))
+    .filter((r: any) => Number.isFinite(r.index));
 }
 
-function clamp01(n) {
+function clamp01(n: any) {
   if (!Number.isFinite(n)) return 0;
   return Math.min(1, Math.max(0, n));
 }
 
-function toBlob(vec) {
+function toBlob(vec: any) {
   const f = Float32Array.from(vec);
   return Buffer.from(f.buffer, f.byteOffset, f.byteLength);
 }
 
-function fromBlob(blob) {
+function fromBlob(blob: any) {
   if (!blob) return null;
   const buf = Buffer.isBuffer(blob) ? blob : Buffer.from(blob);
   return new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
 }
 
-function cosine(a, b) {
+function cosine(a: any, b: any) {
   if (!a || !b || a.length !== b.length) return 0;
   let dot = 0; let na = 0; let nb = 0;
   for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
@@ -298,19 +298,19 @@ function cosine(a, b) {
   return dot / Math.sqrt(na * nb);
 }
 
-function joinUrl(base, suffix) {
+function joinUrl(base: any, suffix: any) {
   const b = String(base || '').replace(/\/+$/, '');
   return b + (suffix.startsWith('/') ? suffix : '/' + suffix);
 }
 
-function sleep(ms, signal) {
-  return new Promise((resolve, reject) => {
+function sleep(ms: any, signal: any) {
+  return new Promise((resolve: any, reject: any) => {
     const t = setTimeout(resolve, ms);
     if (signal) signal.addEventListener('abort', () => { clearTimeout(t); reject(new Error('aborted')); }, { once: true });
   });
 }
 
-function estimateTokens(text) {
+function estimateTokens(text: any) {
   const s = String(text || '');
   const cjk = (s.match(/[\u4e00-\u9fff]/g) || []).length;
   const rest = s.length - cjk;

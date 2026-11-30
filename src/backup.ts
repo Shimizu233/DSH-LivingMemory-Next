@@ -33,9 +33,9 @@ const MANAGED_DIR_RE = /^livingmemory-auto-\d{8}-\d{6}-\d{3}-\d+$/;
 const MANIFEST_NAME = 'backup-manifest.json';
 const MANIFEST_FILENAME = 'memory.sqlite3';
 /** 备份目录内只有这两个文件，其余文件视为「不认识的目录」，不参与清理。 */
-const MANIFEST_TOOLS = Object.freeze(['db-maintenance.cjs']);
+const MANIFEST_TOOLS: readonly any[] = Object.freeze(['db-maintenance.cjs']);
 /** 参与事务一致性计数的六张表（沿用现有维护脚本语义）。 */
-const TABLES = Object.freeze(['memories', 'graph_nodes', 'graph_edges', 'graph_entries', 'messages', 'sessions']);
+const TABLES: readonly any[] = Object.freeze(['memories', 'graph_nodes', 'graph_edges', 'graph_entries', 'messages', 'sessions']);
 /** 磁盘预检的安全余量：VACUUM INTO 的输出可能大于源库，留 1.5 倍与 8 MiB 两者取大。 */
 const DISK_SPACE_FACTOR = 1.5;
 const DISK_SPACE_HEADROOM = 8 * 1024 * 1024;
@@ -49,7 +49,7 @@ const SQLITE_MAGIC = Buffer.from('SQLite format 3\u0000', 'latin1');
  * @param {string} file
  * @returns {{ exists: boolean, bytes: number, isSqlite: boolean }}
  */
-function probeSqliteFile(file) {
+function probeSqliteFile(file: any) {
   let bytes = 0;
   let exists = false;
   try {
@@ -60,7 +60,7 @@ function probeSqliteFile(file) {
     return { exists: false, bytes: 0, isSqlite: false };
   }
   if (!exists || bytes < SQLITE_MAGIC.length) return { exists, bytes, isSqlite: false };
-  let fd = null;
+  let fd: any = null;
   try {
     fd = fs.openSync(file, 'r');
     const head = Buffer.alloc(SQLITE_MAGIC.length);
@@ -73,7 +73,7 @@ function probeSqliteFile(file) {
   }
 }
 
-function walBytes(file) {
+function walBytes(file: any) {
   try {
     return fs.statSync(`${file}-wal`).size;
   } catch {
@@ -81,7 +81,7 @@ function walBytes(file) {
   }
 }
 
-function shmBytes(file) {
+function shmBytes(file: any) {
   try {
     return fs.statSync(`${file}-shm`).size;
   } catch {
@@ -89,7 +89,7 @@ function shmBytes(file) {
   }
 }
 
-function mib(bytes) {
+function mib(bytes: any) {
   return Number((Number(bytes || 0) / 1048576).toFixed(2));
 }
 
@@ -108,9 +108,9 @@ function mib(bytes) {
  * @param {string} [label]
  * @returns {{ ok: boolean, dir: string, freeBytes: number|null, totalBytes: number|null, requiredBytes: number }}
  */
-function ensureDiskSpace(dir, requiredBytes, label = '备份') {
+function ensureDiskSpace(dir: any, requiredBytes: any, label: any = '备份') {
   const required = Math.max(0, Math.ceil(Number(requiredBytes) || 0));
-  let stats = null;
+  let stats: any = null;
   try {
     if (typeof fs.statfsSync === 'function') {
       const raw = fs.statfsSync(dir);
@@ -148,7 +148,7 @@ function ensureDiskSpace(dir, requiredBytes, label = '备份') {
  * @param {number} sourceBytes
  * @param {number} [walBytesValue]
  */
-function estimateBackupBytes(sourceBytes, walBytesValue = 0) {
+function estimateBackupBytes(sourceBytes: any, walBytesValue: any = 0) {
   const raw = Number(sourceBytes || 0) + Number(walBytesValue || 0);
   return Math.max(DISK_SPACE_HEADROOM, Math.ceil(raw * DISK_SPACE_FACTOR));
 }
@@ -163,7 +163,7 @@ function estimateBackupBytes(sourceBytes, walBytesValue = 0) {
  * @param {string} dbPath
  * @returns {{ skip: boolean, reason: string|null, sourceBytes: number, walBytes: number }}
  */
-function shouldSkipBackup(dbPath) {
+function shouldSkipBackup(dbPath: any) {
   const probe = probeSqliteFile(dbPath);
   const wal = walBytes(dbPath);
   if (!probe.exists) {
@@ -183,29 +183,29 @@ function shouldSkipBackup(dbPath) {
   return { skip: false, reason: null, sourceBytes: probe.bytes, walBytes: wal };
 }
 
-function quickCheck(db) {
+function quickCheck(db: any) {
   const rows = db.prepare('PRAGMA quick_check').all();
   const problems = rows
-    .map((row) => row.quick_check ?? Object.values(row)[0])
-    .filter((value) => value !== 'ok');
+    .map((row: any) => row.quick_check ?? Object.values(row)[0])
+    .filter((value: any) => value !== 'ok');
   if (problems.length) throw new Error(`quick_check 未通过: ${problems.slice(0, 3).join(' | ')}`);
   return 'ok';
 }
 
-function tableCounts(db) {
-  return Object.fromEntries(TABLES.map((table) => [
+function tableCounts(db: any) {
+  return Object.fromEntries(TABLES.map((table: any) => [
     table,
     Number(db.prepare(`SELECT COUNT(*) AS n FROM "${table}"`).get().n),
   ]));
 }
 
 /** 目录大小（递归，只统计普通文件）。 */
-function dirBytes(dir) {
+function dirBytes(dir: any) {
   let total = 0;
-  let stack = [dir];
+  let stack: any = [dir];
   while (stack.length) {
     const current = stack.pop();
-    let entries = [];
+    let entries: any = [];
     try {
       entries = fs.readdirSync(current, { withFileTypes: true });
     } catch {
@@ -222,7 +222,7 @@ function dirBytes(dir) {
 }
 
 /** 读取备份目录的清单；缺清单 / 损坏 / 不是本工具写的都返回 null（= 不受管）。 */
-function readManifest(dir) {
+function readManifest(dir: any) {
   try {
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, MANIFEST_NAME), 'utf8'));
     if (!manifest || typeof manifest !== 'object') return null;
@@ -238,14 +238,14 @@ function readManifest(dir) {
  * @param {string} root
  * @returns {Array<{ name: string, dir: string, createdAt: string, bytes: number, manifest: Record<string, any> }>}
  */
-function listManagedBackups(root) {
-  let entries = [];
+function listManagedBackups(root: any) {
+  let entries: any = [];
   try {
     entries = fs.readdirSync(root, { withFileTypes: true });
   } catch {
     return [];
   }
-  const managed = [];
+  const managed: any = [];
   for (const entry of entries) {
     if (!entry.isDirectory() || !MANAGED_DIR_RE.test(entry.name)) continue;
     const dir = path.join(root, entry.name);
@@ -259,12 +259,12 @@ function listManagedBackups(root) {
       manifest,
     });
   }
-  return managed.sort((a, b) => b.name.localeCompare(a.name) || b.createdAt.localeCompare(a.createdAt));
+  return managed.sort((a: any, b: any) => b.name.localeCompare(a.name) || b.createdAt.localeCompare(a.createdAt));
 }
 
 /** 与历史备份目录名一致的本地时间戳：yyyyMMdd-HHmmss-SSS。 */
-function timestamp(date = new Date()) {
-  const pad = (value, width = 2) => String(value).padStart(width, '0');
+function timestamp(date: any = new Date()) {
+  const pad = (value: any, width: any = 2) => String(value).padStart(width, '0');
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`
     + `-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
     + `-${pad(date.getMilliseconds(), 3)}`;
@@ -275,7 +275,7 @@ function timestamp(date = new Date()) {
  * @param {string} name
  * @returns {{ sortKey: string, pid: number } | null}
  */
-function parseManagedName(name) {
+function parseManagedName(name: any) {
   const m = MANAGED_DIR_RE.exec(String(name || ''));
   if (!m) return null;
   // livingmemory-auto-<yyyyMMdd>-<HHmmss>-<ms>-<pid>
@@ -298,7 +298,7 @@ function parseManagedName(name) {
  * @param {Date} [now]
  * @returns {string} 目录名（不保证目录不存在，只是已避开已知的受管目录）
  */
-function pickBackupLeaf(root, pid, now = new Date()) {
+function pickBackupLeaf(root: any, pid: any, now: any = new Date()) {
   let ms = now.getTime();
   const latest = listManagedBackups(root)[0];
   if (latest) {
@@ -329,21 +329,21 @@ function pickBackupLeaf(root, pid, now = new Date()) {
  * @param {string} root
  * @param {Record<string, number>} [opts] keep / maxTotalBytes，maxTotalBytes <= 0 表示不限
  */
-function pruneManagedBackups(root, opts = {}) {
+function pruneManagedBackups(root: any, opts: any = {}) {
   const keep = Number(opts['keep'] ?? 5);
   const rawMax = Number(opts['maxTotalBytes'] ?? 0);
   const maxTotalBytes = Number(rawMax) > 0 ? Math.floor(Number(rawMax)) : 0;
   const managed = listManagedBackups(root);
 
-  const removed = [];
-  const removedForCount = [];
-  const removedForSize = [];
+  const removed: any = [];
+  const removedForCount: any = [];
+  const removedForSize: any = [];
   const kept = managed.slice(0, Math.max(1, keep));
   for (const item of managed.slice(Math.max(1, keep))) {
     removedForCount.push(item);
   }
 
-  let totalBytes = kept.reduce((sum, item) => sum + item.bytes, 0);
+  let totalBytes = kept.reduce((sum: any, item: any) => sum + item.bytes, 0);
   let survivors = kept.slice();
   if (maxTotalBytes > 0) {
     while (totalBytes > maxTotalBytes && survivors.length > 1) {
@@ -355,7 +355,7 @@ function pruneManagedBackups(root, opts = {}) {
   }
   removed.push(...removedForCount, ...removedForSize);
 
-  const removedNames = [];
+  const removedNames: any = [];
   for (const item of removed) {
     try {
       fs.rmSync(item.dir, { recursive: true, force: false });
@@ -366,20 +366,20 @@ function pruneManagedBackups(root, opts = {}) {
   }
 
   const removedSet = new Set(removedNames);
-  const finalKept = managed.filter((item) => !removedSet.has(item.name));
+  const finalKept = managed.filter((item: any) => !removedSet.has(item.name));
   return {
     removed: removedNames,
-    removedForCount: removedForCount.map((item) => item.name).filter((name) => removedSet.has(name)),
-    removedForBytes: removedForSize.map((item) => item.name).filter((name) => removedSet.has(name)),
-    kept: finalKept.map((item) => item.name),
-    keptBytes: finalKept.reduce((sum, item) => sum + item.bytes, 0),
+    removedForCount: removedForCount.map((item: any) => item.name).filter((name: any) => removedSet.has(name)),
+    removedForBytes: removedForSize.map((item: any) => item.name).filter((name: any) => removedSet.has(name)),
+    kept: finalKept.map((item: any) => item.name),
+    keptBytes: finalKept.reduce((sum: any, item: any) => sum + item.bytes, 0),
     totalManaged: managed.length,
     maxTotalBytes,
   };
 }
 
 /** 备份根目录里所有目录的总字节（含手工备份），用于 diag 概览。 */
-function backupsOverview(root, { keep = 5, maxTotalBytes = DEFAULT_MAX_TOTAL_MB * 1024 * 1024 } = {}) {
+function backupsOverview(root: any, { keep = 5, maxTotalBytes = DEFAULT_MAX_TOTAL_MB * 1024 * 1024 }: any = {}) {
   const managed = listManagedBackups(root);
   let allBytes = 0;
   let manualCount = 0;
@@ -403,7 +403,7 @@ function backupsOverview(root, { keep = 5, maxTotalBytes = DEFAULT_MAX_TOTAL_MB 
     exists: fs.existsSync(root),
     managedCount: managed.length,
     manualCount,
-    managedBytes: managed.reduce((sum, item) => sum + item.bytes, 0),
+    managedBytes: managed.reduce((sum: any, item: any) => sum + item.bytes, 0),
     totalBytes: allBytes,
     keep,
     maxTotalBytes,
@@ -424,7 +424,7 @@ function backupsOverview(root, { keep = 5, maxTotalBytes = DEFAULT_MAX_TOTAL_MB 
  * 注意不放在 `<dataDir>/backups`：那个目录属于 api.ts 的 backup_status（按目录列出手工
  * 备份），把自动备份写进去会让看板把自动备份也列成「备份」。
  */
-function resolveBackupRoot(explicit) {
+function resolveBackupRoot(explicit: any) {
   if (explicit) return path.resolve(String(explicit));
   const env = process.env.LM_BACKUP_DIR;
   if (env && String(env).trim()) return path.resolve(String(env).trim());
@@ -439,7 +439,7 @@ function resolveBackupRoot(explicit) {
  * @returns {{ backup: null | ((db: any, file: string, options?: Record<string, unknown>) => Promise<number>), version: string, method: string }}
  */
 function detectBackupCapability() {
-  let sqlite = null;
+  let sqlite: any = null;
   try {
     sqlite = require('node:sqlite');
   } catch {
@@ -471,7 +471,7 @@ function detectBackupCapability() {
  * @param {Record<string, number>} [opts] rate：每批传输页数（默认 1000）
  * @returns {Promise<{ ok: boolean, pages: number, channel: string }>}
  */
-async function runBackupChannel(dbPath, targetFile, opts = {}) {
+async function runBackupChannel(dbPath: any, targetFile: any, opts: any = {}) {
   const capability = detectBackupCapability();
   if (!capability.backup) {
     throw Object.assign(new Error(`第二备份通道不可用：${capability.method}`), { code: 'ENOBACKUPAPI' });

@@ -16,7 +16,7 @@ import type { ApiClient } from "./api-client.js";
 interface CounterView {
   textContent: unknown;
 }
-declare function getElementById(id: string): HTMLElement;
+declare function getElementById(this: any, id: string): HTMLElement;
 
 /** stats 接口的响应体。 */
 interface StatsResponse {
@@ -89,9 +89,9 @@ export class SystemPage {
    * 渲染页面级请求反馈
    */
   updateFeedback(): void {
-    const feedback = document.getElementById("system-feedback");
-    const message = document.getElementById("system-feedback-message");
-    const retry = document.getElementById("system-retry");
+    const feedback: any = document.getElementById("system-feedback")!;
+    const message: any = document.getElementById("system-feedback-message")!;
+    const retry: any = document.getElementById("system-retry")!;
     const error = this.state._systemError || "";
     if (feedback) feedback.hidden = !error;
     if (message) message.textContent = error;
@@ -124,12 +124,12 @@ export class SystemPage {
     // 后端返回字段：total_memories, status_breakdown, graph_nodes, atom_count
     const statusBreakdown = data.status_breakdown || {};
 
-    (document.getElementById("ss-total") as unknown as CounterView).textContent = data.total_memories || 0;
-    (document.getElementById("ss-active") as unknown as CounterView).textContent = statusBreakdown.active || 0;
-    (document.getElementById("ss-archived") as unknown as CounterView).textContent = statusBreakdown.archived || 0;
-    (document.getElementById("ss-deleted") as unknown as CounterView).textContent = statusBreakdown.deleted || 0;
-    (document.getElementById("ss-nodes") as unknown as CounterView).textContent = data.graph_nodes || 0;
-    (document.getElementById("ss-atoms") as unknown as CounterView).textContent = data.atom_count || 0;
+    (document.getElementById("ss-total")! as unknown as CounterView).textContent = data.total_memories || 0;
+    (document.getElementById("ss-active")! as unknown as CounterView).textContent = statusBreakdown.active || 0;
+    (document.getElementById("ss-archived")! as unknown as CounterView).textContent = statusBreakdown.archived || 0;
+    (document.getElementById("ss-deleted")! as unknown as CounterView).textContent = statusBreakdown.deleted || 0;
+    (document.getElementById("ss-nodes")! as unknown as CounterView).textContent = data.graph_nodes || 0;
+    (document.getElementById("ss-atoms")! as unknown as CounterView).textContent = data.atom_count || 0;
   }
 
   /**
@@ -137,20 +137,20 @@ export class SystemPage {
    * @param distribution - 分布数据 {"0-1": N, "1-2": N, ...}
    */
   renderImportanceChart(distribution: Record<string, number>): void {
-    const chartEl = document.getElementById("importance-chart");
+    const chartEl: any = document.getElementById("importance-chart")!;
     if (!chartEl) return;
 
     // 后端返回的是 {"0-1": 10, "1-2": 20, ...} 格式
-    const bins = ["0-1", "1-2", "2-3", "3-4", "4-5", "5-6", "6-7", "7-8", "8-9", "9-10"];
-    const values = bins.map(bin => distribution[bin] || 0);
-    if (!values.some(value => value > 0)) {
+    const bins: any = ["0-1", "1-2", "2-3", "3-4", "4-5", "5-6", "6-7", "7-8", "8-9", "9-10"];
+    const values = bins.map((bin: any) => distribution[bin] || 0);
+    if (!values.some((value: any) => value > 0)) {
       chartEl.innerHTML = '<div class="bar-chart-empty">' + window.t("common.noData") + '</div>';
       return;
     }
     const maxValue = Math.max(...values, 1);
 
     let html = '';
-    bins.forEach((bin, idx) => {
+    bins.forEach((bin: any, idx: any) => {
       const value = values[idx];
       const percentage = ((value / maxValue) * 100).toFixed(0);
       html += '<div class="bar-row">';
@@ -170,23 +170,23 @@ export class SystemPage {
    * @param types - 类型数据 {episodic: N, factual: N, ...}
    */
   renderAtomChart(types: Record<string, number>): void {
-    const chartEl = document.getElementById("atom-chart");
+    const chartEl: any = document.getElementById("atom-chart")!;
     if (!chartEl) return;
 
     // 后端返回 atom_breakdown
     const atomBreakdown = types || {};
     /* SQL 不保证顺序，按数量降序读起来才有主次 */
-    const entries: [string, number][] = Object.entries(atomBreakdown).sort((a, b) => b[1] - a[1]);
+    const entries: [string, number][] = Object.entries(atomBreakdown).sort((a: any, b: any) => b[1] - a[1]);
 
     if (entries.length === 0) {
       chartEl.innerHTML = '<div class="bar-chart-empty">' + window.t("system.noAtoms") + '</div>';
       return;
     }
 
-    const maxValue = Math.max(...entries.map(([_, count]) => count), 1);
+    const maxValue = Math.max(...entries.map(([_, count]: any) => count), 1);
 
     let html = '';
-    entries.forEach(([type, count]) => {
+    entries.forEach(([type, count]: any) => {
       const percentage = ((count / maxValue) * 100).toFixed(0);
       html += '<div class="bar-row">';
       html += '<span class="bar-row-label">' + atomLabel(type) + '</span>';
@@ -205,7 +205,7 @@ export class SystemPage {
    * @param sessions - 会话列表
    */
   renderSessionList(sessions: Record<string, any>[]): void {
-    const listEl = document.getElementById("session-list");
+    const listEl: any = document.getElementById("session-list")!;
     if (!listEl) return;
 
     if (!sessions || sessions.length === 0) {
@@ -214,7 +214,7 @@ export class SystemPage {
     }
 
     let html = '';
-    sessions.forEach(session => {
+    sessions.forEach((session: any) => {
       const sessionId = session.session_id || "--";
       const memoryCount = session.message_count || 0;
 
@@ -234,7 +234,7 @@ export class SystemPage {
    * @param backups - 备份列表
    */
   renderBackupList(backups: BackupEntry[]): void {
-    const listEl = document.getElementById("backup-list");
+    const listEl: any = document.getElementById("backup-list")!;
     if (!listEl) return;
 
     if (!backups || backups.length === 0) {
@@ -246,8 +246,8 @@ export class SystemPage {
     /* 后端按目录名字典序返回（v2.9 会排在 v2.10 前面），按 unix 时间重排；
        file_count 含目录内全部文件（多一个 backup_info.json），取 files_copied 更贴近可恢复内容。 */
     [...backups]
-      .sort((a, b) => (b.backup_unix_time || 0) - (a.backup_unix_time || 0))
-      .forEach(backup => {
+      .sort((a: any, b: any) => (b.backup_unix_time || 0) - (a.backup_unix_time || 0))
+      .forEach((backup: any) => {
         const name = backup.name || backup.directory || "Unknown";
         const timestamp = backup.backup_unix_time
           ? new Date(backup.backup_unix_time * 1000).toLocaleString()
@@ -273,9 +273,9 @@ export class SystemPage {
     try {
       const data = await this.api.get("backups");
       this.renderBackupList(data.backups || []);
-    } catch (e) {
+    } catch (e: any) {
       // 备份功能可能不可用，静默失败
-      const listEl = document.getElementById("backup-list");
+      const listEl: any = document.getElementById("backup-list")!;
       if (listEl) {
         listEl.innerHTML = '<div class="backup-empty">' + window.t("common.unavailable") + '</div>';
       }
@@ -290,8 +290,8 @@ export class SystemPage {
       const data: ConsolidationStatus = await this.api.get("consolidation/status");
       this.state._consolidationEnabled = Boolean(data.config && data.config.enabled);
       this.renderConsolidation(data);
-    } catch (e) {
-      const metaEl = document.getElementById("consolidation-meta");
+    } catch (e: any) {
+      const metaEl: any = document.getElementById("consolidation-meta")!;
       if (metaEl) metaEl.innerHTML = '<div class="session-empty">' + window.t("common.unavailable") + '</div>';
     }
   }
@@ -302,7 +302,7 @@ export class SystemPage {
    */
   renderConsolidation(data: ConsolidationStatus): void {
     const config = data.config || {};
-    const metaEl = document.getElementById("consolidation-meta");
+    const metaEl: any = document.getElementById("consolidation-meta")!;
     if (metaEl) {
       const enabled = config.enabled ? window.t("common.enabled") : window.t("common.disabled");
       const trigger = config.trigger === "reflection"
@@ -323,13 +323,13 @@ export class SystemPage {
         '</div>';
     }
 
-    const consolidatedEl = document.getElementById("cons-consolidated");
+    const consolidatedEl: any = document.getElementById("cons-consolidated")!;
     if (consolidatedEl) (consolidatedEl as unknown as CounterView).textContent = data.consolidated_count || 0;
-    const archivedEl = document.getElementById("cons-archived");
+    const archivedEl: any = document.getElementById("cons-archived")!;
     if (archivedEl) (archivedEl as unknown as CounterView).textContent = data.archived_count || 0;
 
     /* 未启用时点击只会返回 skipped，控件状态应直接说明这一点 */
-    const runBtn = document.getElementById("cons-run-btn") as HTMLButtonElement | null;
+    const runBtn = document.getElementById("cons-run-btn")! as HTMLButtonElement | null;
     if (runBtn) runBtn.disabled = !config.enabled;
   }
 
@@ -337,8 +337,8 @@ export class SystemPage {
    * 手动触发一轮记忆整合
    */
   async runConsolidation(): Promise<void> {
-    const button = document.getElementById("cons-run-btn") as HTMLButtonElement | null;
-    const resultEl = document.getElementById("cons-run-result");
+    const button = document.getElementById("cons-run-btn")! as HTMLButtonElement | null;
+    const resultEl: any = document.getElementById("cons-run-result")!;
     if (button) button.disabled = true;
     if (resultEl) resultEl.textContent = window.t("system.consRunning");
     try {
@@ -373,9 +373,9 @@ export class SystemPage {
    * 初始化事件监听
    */
   initEventListeners(): void {
-    const runBtn = document.getElementById("cons-run-btn");
+    const runBtn: any = document.getElementById("cons-run-btn")!;
     if (runBtn) runBtn.addEventListener("click", () => this.runConsolidation());
-    const retry = document.getElementById("system-retry");
+    const retry: any = document.getElementById("system-retry")!;
     if (retry) retry.addEventListener("click", () => this.fetch());
   }
 

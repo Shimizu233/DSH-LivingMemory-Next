@@ -49,7 +49,7 @@ const SQL_CHUNK = 400;
 const EDGE_PUNCT_CLASS = '\\s,.;:!?\'"，。；：！？、（）()[\\]{}<>《》';
 const EDGE_PUNCT_RE = new RegExp(`^[${EDGE_PUNCT_CLASS}]+|[${EDGE_PUNCT_CLASS}]+$`, 'gu');
 
-const NODE_TYPE_ALIASES = Object.freeze({
+const NODE_TYPE_ALIASES: Record<string, any> = Object.freeze({
   person: 'person',
   people: 'person',
   participant: 'person',
@@ -63,13 +63,13 @@ const NODE_TYPE_ALIASES = Object.freeze({
   event: 'fact',
 });
 
-const CONTENT_BUILDERS = Object.freeze({
-  fact: (value, summary) => `Fact: ${value}. Summary: ${summary}`,
-  topic: (value, summary) => `Topic: ${value}. Summary: ${summary}`,
-  person: (value, summary) => `Participant: ${value}. Summary: ${summary}`,
-  participant: (value, summary) => `Participant: ${value}. Summary: ${summary}`,
-  summary: (value) => `Summary: ${value}`,
-  edge: (label) => label,
+const CONTENT_BUILDERS: Record<string, any> = Object.freeze({
+  fact: (value: any, summary: any) => `Fact: ${value}. Summary: ${summary}`,
+  topic: (value: any, summary: any) => `Topic: ${value}. Summary: ${summary}`,
+  person: (value: any, summary: any) => `Participant: ${value}. Summary: ${summary}`,
+  participant: (value: any, summary: any) => `Participant: ${value}. Summary: ${summary}`,
+  summary: (value: any) => `Summary: ${value}`,
+  edge: (label: any) => label,
 });
 
 // ── 基础工具 ──────────────────────────────────────────────
@@ -80,7 +80,7 @@ function nowIso() {
 }
 
 /** 实体规范化：去首尾标点、压空白、纯 ASCII 转小写（同 EntityResolver.canonicalize）。 */
-function canonicalize(value) {
+function canonicalize(value: any) {
   if (value === null || value === undefined) return '';
   let out = String(value).trim().replace(EDGE_PUNCT_RE, '');
   out = out.replace(/\s+/gu, ' ');
@@ -90,9 +90,9 @@ function canonicalize(value) {
 }
 
 /** 保序去重（同 EntityResolver.dedupe_preserve_order）。 */
-function dedupePreserveOrder(values) {
+function dedupePreserveOrder(values: any) {
   const seen = new Set();
-  const out = [];
+  const out: any = [];
   for (const value of Array.isArray(values) ? values : []) {
     const canonical = canonicalize(value);
     if (!canonical || seen.has(canonical)) continue;
@@ -103,23 +103,23 @@ function dedupePreserveOrder(values) {
 }
 
 /** node_key = `type:canonical`（同 upstream GraphNode.node_key）。 */
-function makeNodeKey(nodeType, value) {
+function makeNodeKey(nodeType: any, value: any) {
   const type = normalizeNodeType(nodeType);
   const canonical = canonicalize(value);
   if (!canonical) return '';
   return `${type}:${canonical}`;
 }
 
-function normalizeNodeType(type) {
+function normalizeNodeType(type: any) {
   const key = String(type || 'topic').trim().toLowerCase();
   return NODE_TYPE_ALIASES[key] || 'topic';
 }
 
-function sha1(payload) {
+function sha1(payload: any) {
   return crypto.createHash('sha1').update(payload, 'utf8').digest('hex');
 }
 
-function jsonOf(value, fallback = {}) {
+function jsonOf(value: any, fallback: any = {}) {
   if (typeof value === 'string') {
     try {
       const parsed = JSON.parse(value);
@@ -131,7 +131,7 @@ function jsonOf(value, fallback = {}) {
   return value && typeof value === 'object' ? value : fallback;
 }
 
-function clamp01(n) {
+function clamp01(n: any) {
   const v = Number(n);
   if (!Number.isFinite(v)) return 0;
   return Math.min(1, Math.max(0, v));
@@ -144,7 +144,7 @@ function clamp01(n) {
  * 冲突时只更新 node_value/metadata/updated_at，canonical_value 由 node_key 保证。
  * @returns {number|null}
  */
-function upsertNode(db, node, now = nowIso()) {
+function upsertNode(db: any, node: any, now: any = nowIso()) {
   const nodeKey = node.nodeKey || makeNodeKey(node.type, node.value);
   if (!nodeKey) return null;
   db.prepare(`INSERT INTO graph_nodes
@@ -175,7 +175,7 @@ function upsertNode(db, node, now = nowIso()) {
  * 写入顺手改掉权重，而 B 的删除又会把这条边整条删掉（A 的图结构被误伤）。
  * 上游的跨记忆合并依赖「按记忆先删后写」，本仓库是增量写，必须按 memory 隔离。
  */
-function addEdge(db, edge, now = nowIso()) {
+function addEdge(db: any, edge: any, now: any = nowIso()) {
   const exact = db.prepare('SELECT id FROM graph_edges WHERE edge_key = ?').get(edge.edgeKey);
   if (exact) {
     db.prepare(`UPDATE graph_edges
@@ -233,9 +233,9 @@ function addEdge(db, edge, now = nowIso()) {
  * 词元用 dbm.tokenizeCjkText（CJK 单字 + 相邻二字组），与 src/db.js 的
  * 回填/迁移保持同一口径 —— 两处口径一旦不一致，旧库回填后就再也命不中新写入。
  */
-function addEntry(db, entry, now = nowIso()) {
+function addEntry(db: any, entry: any, now: any = nowIso()) {
   const existing = db.prepare('SELECT id FROM graph_entries WHERE entry_key = ?').get(entry.entryKey);
-  let entryId;
+  let entryId: any;
   if (existing) {
     entryId = Number(existing.id);
     db.prepare(`UPDATE graph_entries
@@ -287,14 +287,14 @@ function addEntry(db, entry, now = nowIso()) {
   return entryId;
 }
 
-function resolveNodeId(db, nodeKey, nodeKeyToId) {
+function resolveNodeId(db: any, nodeKey: any, nodeKeyToId: any) {
   if (nodeKeyToId && nodeKeyToId.has(nodeKey)) return nodeKeyToId.get(nodeKey);
   const row = db.prepare('SELECT id FROM graph_nodes WHERE node_key = ?').get(nodeKey);
   return row ? Number(row.id) : null;
 }
 
 /** 找某记忆已有的全部节点 key（用于关系边只引用本记忆的节点）。 */
-function nodesOfMemory(db, memoryId) {
+function nodesOfMemory(db: any, memoryId: any) {
   const rows = db.prepare(`SELECT DISTINCT gn.id, gn.node_key, gn.node_type, gn.node_value
       FROM graph_entry_nodes gen
       JOIN graph_entries ge ON ge.id = gen.entry_id
@@ -327,7 +327,7 @@ function nodesOfMemory(db, memoryId) {
  * @returns {{memoryId:number,nodeIds:Map<string,number>,edgeIds:Map<string,number>,
  *            entryIds:number[],nodes:object[],edges:object[],entries:object[]}}
  */
-function upsertEntities(db, {
+function upsertEntities(db: any, {
   memoryId,
   entities = [],
   sessionId = null,
@@ -356,7 +356,7 @@ function upsertEntities(db, {
 }
 
 /** upsertEntities 的事务内实现：事务边界由调用方提供。 */
-function upsertEntitiesInTx(db, {
+function upsertEntitiesInTx(db: any, {
   memoryId,
   entities = [],
   sessionId = null,
@@ -374,7 +374,7 @@ function upsertEntitiesInTx(db, {
 
   // 1) 收集节点：实体 + （可选）记忆正文的 fact 节点
   const nodeMap = new Map(); // nodeKey -> node
-  const addNode = (type, value, metadata = {}) => {
+  const addNode = (type: any, value: any, metadata: any = {}) => {
     const canonical = canonicalize(value);
     if (!canonical) return '';
     const key = `${normalizeNodeType(type)}:${canonical}`;
@@ -390,7 +390,7 @@ function upsertEntitiesInTx(db, {
     return key;
   };
 
-  const entityNodes = [];
+  const entityNodes: any = [];
   for (const entity of Array.isArray(entities) ? entities : []) {
     const normalized = typeof entity === 'string'
       ? { type: 'topic', value: entity, metadata: {} }
@@ -420,9 +420,9 @@ function upsertEntitiesInTx(db, {
   }
 
   // 3) 关系边：relationEdges 的 source/target 可以是 node key、实体值或实体对象
-  const edgeEntries = [];
+  const edgeEntries: any = [];
   const edgeIds = new Map();
-  const edges = [];
+  const edges: any = [];
   for (const raw of Array.isArray(relationEdges) ? relationEdges : []) {
     if (!raw || typeof raw !== 'object') continue;
     const relationType = String(raw.relationType || raw.relation_type || raw.type || 'related_to').trim() || 'related_to';
@@ -433,7 +433,7 @@ function upsertEntitiesInTx(db, {
     const targetNodeId = resolveNodeId(db, targetKey, nodeIds);
     if (sourceNodeId === null || targetNodeId === null) continue;
     const edgeKey = `${sourceKey}|${relationType}|${targetKey}|${mid}`;
-    const edge = {
+    const edge: any = {
       edgeKey,
       sourceKey,
       targetKey,
@@ -454,9 +454,9 @@ function upsertEntitiesInTx(db, {
   }
 
   // 4) 条目：每个节点一条 + 每条边一条（同 upstream graph_extractor 的 fact/topic/participant/edge）
-  const entries = [];
-  const entryIds = [];
-  const addEntryRecord = (entry) => {
+  const entries: any = [];
+  const entryIds: any = [];
+  const addEntryRecord = (entry: any) => {
     const id = addEntry(db, entry, now);
     entries.push({ ...entry, id });
     entryIds.push(id);
@@ -489,7 +489,7 @@ function upsertEntitiesInTx(db, {
       : `${sourceNode?.value || edge.sourceKey} ${edge.relationType} ${targetNode?.value || edge.targetKey}`;
     const text = `${relationLabel}. Summary: ${summaryText || ''}`.trim();
     const nodeIdsForEntry = [resolveNodeId(db, edge.sourceKey, nodeIds), resolveNodeId(db, edge.targetKey, nodeIds)]
-      .filter((v) => v !== null);
+      .filter((v: any) => v !== null);
     addEntryRecord({
       entryKey: sha1(`edge|${mid}|${edge.relationType}|${edge.sourceKey}|${edge.targetKey}|${text}`),
       memoryId: mid,
@@ -515,7 +515,7 @@ function upsertEntitiesInTx(db, {
   };
 }
 
-function baseEntryMetadata(memoryId, sessionId, personaId, importance, summary, confidence) {
+function baseEntryMetadata(memoryId: any, sessionId: any, personaId: any, importance: any, summary: any, confidence: any) {
   return {
     source_memory_id: memoryId,
     session_id: sessionId || null,
@@ -529,8 +529,8 @@ function baseEntryMetadata(memoryId, sessionId, personaId, importance, summary, 
 
 // ── 删除 / 孤儿清理（事务内辅助）───────────────────────────
 
-function chunked(items, size = SQL_CHUNK) {
-  const out = [];
+function chunked(items: any, size: any = SQL_CHUNK) {
+  const out: any = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
   return out;
 }
@@ -543,10 +543,10 @@ function chunked(items, size = SQL_CHUNK) {
  *
  * @returns {{entryIds:number[], vectorDocIds:number[], candidateNodeIds:Set<number>, deletedEdges:number}}
  */
-function removeMemoryRows(db, memoryIds) {
-  const ids = [...new Set(memoryIds.map(Number).filter(Number.isFinite))];
-  const entryIds = [];
-  const vectorDocIds = [];
+function removeMemoryRows(db: any, memoryIds: any) {
+  const ids: any = [...new Set(memoryIds.map(Number).filter(Number.isFinite))];
+  const entryIds: any = [];
+  const vectorDocIds: any = [];
   const candidateNodeIds = new Set();
   let deletedEdges = 0;
   if (!ids.length) return { entryIds, vectorDocIds, candidateNodeIds, deletedEdges };
@@ -573,7 +573,7 @@ function removeMemoryRows(db, memoryIds) {
     }
 
     // 3) 条目-节点关联也要先收进候选集，然后按条目批量删
-    const freshEntries = entries.map((row) => Number(row.id));
+    const freshEntries = entries.map((row: any) => Number(row.id));
     for (const entryBatch of chunked(freshEntries)) {
       const ph = entryBatch.map(() => '?').join(',');
       const linked = db.prepare(`SELECT DISTINCT node_id FROM graph_entry_nodes WHERE entry_id IN (${ph})`)
@@ -599,9 +599,9 @@ function removeMemoryRows(db, memoryIds) {
  * 三个 NOT EXISTS 分别对应边的出/入和条目关联（三处都有索引，
  * graph_entry_nodes(node_id) 见 src/db.js 的 GRAPH_INDEX_DDL）。
  */
-function pruneOrphanNodes(db, candidateNodeIds) {
-  const ids = [...new Set([...candidateNodeIds].filter(Number.isFinite))];
-  const removed = [];
+function pruneOrphanNodes(db: any, candidateNodeIds: any) {
+  const ids: any = [...new Set([...candidateNodeIds].filter(Number.isFinite))];
+  const removed: any = [];
   for (const batch of chunked(ids)) {
     const ph = batch.map(() => '?').join(',');
     const orphans = db.prepare(`SELECT id FROM graph_nodes AS gn
@@ -609,7 +609,7 @@ function pruneOrphanNodes(db, candidateNodeIds) {
           AND NOT EXISTS (SELECT 1 FROM graph_edges WHERE source_node_id = gn.id)
           AND NOT EXISTS (SELECT 1 FROM graph_edges WHERE target_node_id = gn.id)
           AND NOT EXISTS (SELECT 1 FROM graph_entry_nodes WHERE node_id = gn.id)
-        ORDER BY gn.id`).all(...batch).map((row) => Number(row.id));
+        ORDER BY gn.id`).all(...batch).map((row: any) => Number(row.id));
     if (!orphans.length) continue;
     const oph = orphans.map(() => '?').join(',');
     db.prepare(`DELETE FROM graph_nodes WHERE id IN (${oph})`).run(...orphans);
@@ -630,7 +630,7 @@ function pruneOrphanNodes(db, candidateNodeIds) {
  * @returns {{removed:{vectorDocIds:number[],entryIds:number[],nodes:number,edges:number},
  *            result:ReturnType<typeof upsertEntitiesInTx>}}
  */
-function replaceMemoryGraph(db, o = {}) {
+function replaceMemoryGraph(db: any, o: any = {}) {
   const mid = Number((o as any)?.memoryId);
   if (!Number.isFinite(mid)) throw new TypeError('replaceMemoryGraph: memoryId 必须是数字');
   return dbm.transaction(db, () => {
@@ -646,7 +646,7 @@ function replaceMemoryGraph(db, o = {}) {
   });
 }
 
-function resolveEndpointKey(endpoint, nodeMap, nodeIds) {
+function resolveEndpointKey(endpoint: any, nodeMap: any, nodeIds: any) {
   if (endpoint === null || endpoint === undefined) return '';
   if (typeof endpoint === 'object') {
     const key = endpoint.nodeKey || endpoint.key;
@@ -691,7 +691,7 @@ function resolveEndpointKey(endpoint, nodeMap, nodeIds) {
  * @returns {{deletedEntries:number,deletedEdges:number,deletedNodes:number,
  *            vectorDocIds:number[],entryIds:number[]}}
  */
-function deleteMemoryGraph(db, memoryId) {
+function deleteMemoryGraph(db: any, memoryId: any) {
   const mid = Number(memoryId);
   if (!Number.isFinite(mid)) return {
     deletedEntries: 0, deletedEdges: 0, deletedNodes: 0, vectorDocIds: [], entryIds: [],
@@ -731,7 +731,7 @@ function deleteMemoryGraph(db, memoryId) {
  * @param {string[]|null} statuses - 允许的记忆状态；空数组 = 不过滤
  * @returns {string} 形如 ` AND <col> NOT IN (SELECT ...)`，无需过滤时返回 ''
  */
-function archiveFilterSql(db, column, statuses) {
+function archiveFilterSql(db: any, column: any, statuses: any) {
   const allowed = normalizeStatuses(statuses);
   if (!allowed.length) return '';
   const placeholders = allowed.map(() => '?').join(',');
@@ -742,14 +742,14 @@ function archiveFilterSql(db, column, statuses) {
       WHERE m.id = ${column} AND COALESCE(m.status, 'active') NOT IN (${placeholders}))`;
 }
 
-function archiveFilterParams(statuses): string[] {
+function archiveFilterParams(statuses: any): string[] {
   return normalizeStatuses(statuses);
 }
 
 /** 统一成「非空字符串数组」；null/空 → []（= 不过滤）。 */
-function normalizeStatuses(statuses) {
+function normalizeStatuses(statuses: any) {
   const list = (Array.isArray(statuses) ? statuses : (statuses === null || statuses === undefined ? [] : [statuses]))
-    .map((s) => String(s || '').trim())
+    .map((s: any) => String(s || '').trim())
     .filter(Boolean);
   return [...new Set(list)];
 }
@@ -761,8 +761,8 @@ function normalizeStatuses(statuses) {
  * @param {string[]} tokens
  * @returns {string|null}
  */
-function toEntryFtsQuery(tokens) {
-  const terms = [];
+function toEntryFtsQuery(tokens: any) {
+  const terms: any = [];
   for (const raw of Array.isArray(tokens) ? tokens : []) {
     const token = String(raw || '').trim();
     if (!token) continue;
@@ -774,9 +774,9 @@ function toEntryFtsQuery(tokens) {
     }
     terms.push(token);
   }
-  const unique = [...new Set(terms)].filter((t) => /[\p{L}\p{N}]/u.test(t));
+  const unique = [...new Set(terms)].filter((t: any) => /[\p{L}\p{N}]/u.test(t));
   if (!unique.length) return null;
-  return unique.map((t) => '"' + t.replace(/"/g, '""') + '"').join(' OR ');
+  return unique.map((t: any) => '"' + t.replace(/"/g, '""') + '"').join(' OR ');
 }
 
 /**
@@ -792,15 +792,15 @@ function toEntryFtsQuery(tokens) {
  * @param {{limit?:number, statuses?:string[]|null}} [opts]
  * @returns {Array<{id:number,nodeKey:string,nodeType:string,value:string,canonicalValue:string,metadata:Record<string, any>}>}
  */
-function matchNodeIds(db, tokens, { limit = 24, statuses = null }: any = {}) {
+function matchNodeIds(db: any, tokens: any, { limit = 24, statuses = null }: any = {}) {
   const maxItems = Math.max(1, Number(limit) || 24);
   const normalized = [...new Set((Array.isArray(tokens) ? tokens : [])
-    .map((t) => String(t || '').trim())
+    .map((t: any) => String(t || '').trim())
     .filter(Boolean))].slice(0, 16);
   if (!normalized.length) return [];
 
   const rowsById = new Map();
-  const collect = (rows) => {
+  const collect = (rows: any) => {
     for (const row of rows) rowsById.set(Number(row.id), row);
   };
 
@@ -822,10 +822,10 @@ function matchNodeIds(db, tokens, { limit = 24, statuses = null }: any = {}) {
 
   // (b) LIKE 兜底（旧库回填前、以及 FTS 覆盖不到的构造词）
   if (rowsById.size < maxItems) {
-    const clauses = [];
-    const params = [];
+    const clauses: any = [];
+    const params: any = [];
     for (const token of normalized) {
-      const escaped = token.replace(/[%_\\]/g, (m) => `\\${m}`);
+      const escaped = token.replace(/[%_\\]/g, (m: any) => `\\${m}`);
       clauses.push("gn.canonical_value LIKE ? ESCAPE '\\'");
       params.push(`%${escaped}%`);
     }
@@ -842,15 +842,15 @@ function matchNodeIds(db, tokens, { limit = 24, statuses = null }: any = {}) {
         WHERE (${clauses.join(' OR ')})${archiveJoin}
         ORDER BY LENGTH(gn.canonical_value) ASC, gn.node_key ASC
         LIMIT ?`;
-    const likeParams = [...params, ...archiveFilterParams(statuses), maxItems];
+    const likeParams: any = [...params, ...archiveFilterParams(statuses), maxItems];
     collect(db.prepare(sql).all(...likeParams));
   }
 
   return [...rowsById.values()]
-    .sort((a, b) => String(a.canonical_value).length - String(b.canonical_value).length
+    .sort((a: any, b: any) => String(a.canonical_value).length - String(b.canonical_value).length
       || String(a.node_key).localeCompare(String(b.node_key), 'en'))
     .slice(0, maxItems)
-    .map((row) => ({
+    .map((row: any) => ({
     id: Number(row.id),
     nodeKey: row.node_key,
     nodeType: row.node_type,
@@ -869,8 +869,8 @@ function matchNodeIds(db, tokens, { limit = 24, statuses = null }: any = {}) {
  * @returns {Array<{entryId:number,memoryId:number,score:number,hitCount:number,
  *                  entryType:string,relationType:string|null,content:string,metadata:object}>}
  */
-function entriesForNodeIds(db, nodeIds, { limit = 36, sessionId = null, statuses = null }: any = {}) {
-  const ids = [...new Set((Array.isArray(nodeIds) ? nodeIds : []).map(Number).filter(Number.isFinite))];
+function entriesForNodeIds(db: any, nodeIds: any, { limit = 36, sessionId = null, statuses = null }: any = {}) {
+  const ids: any = [...new Set((Array.isArray(nodeIds) ? nodeIds : []).map(Number).filter(Number.isFinite))];
   if (!ids.length) return [];
   const placeholders = ids.map(() => '?').join(',');
   const filters: string[] = [];
@@ -893,7 +893,7 @@ function entriesForNodeIds(db, nodeIds, { limit = 36, sessionId = null, statuses
       ORDER BY hit_count DESC, ge.source_memory_id DESC, ge.content DESC
       LIMIT ?`).all(...params, Math.max(1, Number(limit) || 36));
 
-  return rows.map((row) => {
+  return rows.map((row: any) => {
     const hitCount = Number(row.hit_count || 1);
     return {
       entryId: Number(row.id),
@@ -914,8 +914,8 @@ function entriesForNodeIds(db, nodeIds, { limit = 36, sessionId = null, statuses
  * 重建/迁移后必须一致（R04）。
  * @returns {number[]}
  */
-function neighbourNodeIds(db, nodeIds, { limit = 48, statuses = null }: any = {}) {
-  const ids = [...new Set((Array.isArray(nodeIds) ? nodeIds : []).map(Number).filter(Number.isFinite))];
+function neighbourNodeIds(db: any, nodeIds: any, { limit = 48, statuses = null }: any = {}) {
+  const ids: any = [...new Set((Array.isArray(nodeIds) ? nodeIds : []).map(Number).filter(Number.isFinite))];
   if (!ids.length) return [];
   const placeholders = ids.map(() => '?').join(',');
   // 边的归档过滤只能看「边自己的来源记忆」：边的源记忆归档后整条边不再参与扩散
@@ -938,7 +938,7 @@ function neighbourNodeIds(db, nodeIds, { limit = 48, statuses = null }: any = {}
       ORDER BY agg.total_weight DESC, node_key ASC
       LIMIT ?`)
     .all(...ids, ...archiveParams, ...ids, ...archiveParams, ...ids, Math.max(1, Number(limit) || 48));
-  return rows.map((row) => Number(row.neighbor_id));
+  return rows.map((row: any) => Number(row.neighbor_id));
 }
 
 /**
@@ -950,13 +950,13 @@ function neighbourNodeIds(db, nodeIds, { limit = 48, statuses = null }: any = {}
  * @param {{damping?:number, iters?:number, limit?:number}} [opts]
  * @returns {Map<number, number>} nodeId -> 分数（降序插入）
  */
-function personalizedPageRank(db, seedNodeIds, {
+function personalizedPageRank(db: any, seedNodeIds: any, {
   damping = DEFAULT_DAMPING,
   iters = DEFAULT_ITERS,
   limit = DEFAULT_PPR_LIMIT,
   statuses = null,
 }: any = {}) {
-  const seeds = [];
+  const seeds: any = [];
   for (const raw of Array.isArray(seedNodeIds) ? seedNodeIds : []) {
     if (typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw))) {
       const row = db.prepare('SELECT id, node_key FROM graph_nodes WHERE id = ?').get(Number(raw));
@@ -972,8 +972,8 @@ function personalizedPageRank(db, seedNodeIds, {
   for (const seed of seeds) byId.set(seed.id, seed);
   // 种子按 node_key 排序：重启分布的求和顺序与物理 id 无关（R04）
   const uniqueSeeds = [...byId.values()]
-    .sort((a, b) => a.key.localeCompare(b.key, 'en'))
-    .map((seed) => seed.id);
+    .sort((a: any, b: any) => a.key.localeCompare(b.key, 'en'))
+    .map((seed: any) => seed.id);
   if (!uniqueSeeds.length) return new Map();
 
   const maxNodes = Math.max(2, Number(limit) || DEFAULT_PPR_LIMIT);
@@ -994,7 +994,7 @@ function personalizedPageRank(db, seedNodeIds, {
         WHERE status = 'active'${archiveSql}
           AND (source_node_id IN (${placeholders}) OR target_node_id IN (${placeholders}))`)
       .all(...archiveParams, ...frontier, ...frontier);
-    const next = [];
+    const next: any = [];
     for (const row of rows) {
       const s = Number(row.s);
       const t = Number(row.t);
@@ -1024,10 +1024,10 @@ function personalizedPageRank(db, seedNodeIds, {
     nodeKeyById.set(id, row ? String(row.node_key || '') : '');
   }
   const nodes = [...visited].sort(
-    (a, b) => String(nodeKeyById.get(a)).localeCompare(String(nodeKeyById.get(b)), 'en'),
+    (a: any, b: any) => String(nodeKeyById.get(a)).localeCompare(String(nodeKeyById.get(b)), 'en'),
   );
   const n = nodes.length;
-  const index = new Map(nodes.map((id, i) => [id, i]));
+  const index = new Map(nodes.map((id: any, i: any) => [id, i]));
   const restart = new Float64Array(n);
   let seedMass = 0;
   for (const id of uniqueSeeds) {
@@ -1064,11 +1064,11 @@ function personalizedPageRank(db, seedNodeIds, {
     p = next;
   }
 
-  const scored = [];
+  const scored: any = [];
   for (let i = 0; i < n; i++) {
     if (p[i] > 1e-12) scored.push([nodes[i], p[i]]);
   }
-  scored.sort((a, b) => b[1] - a[1]
+  scored.sort((a: any, b: any) => b[1] - a[1]
     || String(nodeKeyById.get(a[0])).localeCompare(String(nodeKeyById.get(b[0])), 'en'));
   return new Map(scored);
 }
@@ -1081,13 +1081,13 @@ function personalizedPageRank(db, seedNodeIds, {
  * @param {{hops?:number, limit?:number, sessionId?:string|null, statuses?:string[]|null}} [opts]
  * @returns {Array<{memoryId:number, score:number, hop:number}>} 按分数降序
  */
-function neighbourMemoryIds(db, nodeIds, {
+function neighbourMemoryIds(db: any, nodeIds: any, {
   hops = 1,
   limit = 48,
   sessionId = null,
   statuses = null,
 }: any = {}) {
-  let frontier = [...new Set((Array.isArray(nodeIds) ? nodeIds : []).map(Number).filter(Number.isFinite))];
+  let frontier: any = [...new Set((Array.isArray(nodeIds) ? nodeIds : []).map(Number).filter(Number.isFinite))];
   if (!frontier.length) return [];
   const maxHops = Math.min(3, Math.max(1, Number(hops) || 1));
   const seenNodes = new Set(frontier);
@@ -1108,14 +1108,14 @@ function neighbourMemoryIds(db, nodeIds, {
       if (hop < current.hop && score > 0) current.hop = hop;
     }
     if (hop === maxHops) break;
-    const next = neighbourNodeIds(db, frontier, { limit, statuses }).filter((id) => !seenNodes.has(id));
+    const next = neighbourNodeIds(db, frontier, { limit, statuses }).filter((id: any) => !seenNodes.has(id));
     for (const id of next) seenNodes.add(id);
     frontier = next;
   }
 
   // 排序键全是业务键（分数 → 跳数 → memory_id），同分时结果与写入顺序无关（R04）
   return [...aggregated.values()]
-    .sort((a, b) => b.score - a.score || a.hop - b.hop || a.memoryId - b.memoryId)
+    .sort((a: any, b: any) => b.score - a.score || a.hop - b.hop || a.memoryId - b.memoryId)
     .slice(0, Math.max(1, Number(limit) || 48));
 }
 
@@ -1130,7 +1130,7 @@ function neighbourMemoryIds(db, nodeIds, {
  * @param {{limit?:number, status?:string|null, sessionId?:string|null}} [opts]
  * @returns {{nodes:Record<string, any>[], edges:Record<string, any>[], entries:Record<string, any>[]}}
  */
-function graphSnapshot(db, { limit = 500, status = 'active', sessionId = null }: any = {}) {
+function graphSnapshot(db: any, { limit = 500, status = 'active', sessionId = null }: any = {}) {
   const maxItems = Math.max(1, Number(limit) || 500);
   const nodeRows = db.prepare(`SELECT gn.id, gn.node_key, gn.node_type, gn.node_value,
         gn.canonical_value, gn.metadata,
@@ -1143,8 +1143,8 @@ function graphSnapshot(db, { limit = 500, status = 'active', sessionId = null }:
       ORDER BY entry_count DESC, gn.node_key ASC
       LIMIT ?`).all(maxItems);
 
-  const edgeFilters = [];
-  const edgeParams = [];
+  const edgeFilters: any = [];
+  const edgeParams: any = [];
   if (status) { edgeFilters.push('status = ?'); edgeParams.push(status); }
   const edgeRows = db.prepare(`SELECT id, edge_key, source_node_id, target_node_id, relation_type,
         source_memory_id, weight, confidence, status, metadata
@@ -1153,8 +1153,8 @@ function graphSnapshot(db, { limit = 500, status = 'active', sessionId = null }:
       ORDER BY weight DESC, edge_key ASC
       LIMIT ?`).all(...edgeParams, maxItems);
 
-  const entryFilters = [];
-  const entryParams = [];
+  const entryFilters: any = [];
+  const entryParams: any = [];
   if (sessionId) { entryFilters.push('session_id = ?'); entryParams.push(sessionId); }
   const entryRows = db.prepare(`SELECT id, source_memory_id, session_id, persona_id, entry_type,
         relation_type, content, metadata, edge_id
@@ -1164,7 +1164,7 @@ function graphSnapshot(db, { limit = 500, status = 'active', sessionId = null }:
       LIMIT ?`).all(...entryParams, maxItems);
 
   const degree = new Map();
-  const edges = edgeRows.map((row) => {
+  const edges = edgeRows.map((row: any) => {
     const source = Number(row.source_node_id);
     const target = Number(row.target_node_id);
     degree.set(source, (degree.get(source) || 0) + 1);
@@ -1184,7 +1184,7 @@ function graphSnapshot(db, { limit = 500, status = 'active', sessionId = null }:
     };
   });
 
-  const nodes = nodeRows.map((row) => {
+  const nodes = nodeRows.map((row: any) => {
     const id = Number(row.id);
     const entryCount = Number(row.entry_count || 0);
     const memoryCount = Number(row.memory_count || 0);
@@ -1205,19 +1205,19 @@ function graphSnapshot(db, { limit = 500, status = 'active', sessionId = null }:
       degree: deg,
       weight: Math.round(weight * 10000) / 10000,
     };
-  }).sort((a, b) => b.weight - a.weight || String(a.key).localeCompare(String(b.key), 'en'));
+  }).sort((a: any, b: any) => b.weight - a.weight || String(a.key).localeCompare(String(b.key), 'en'));
 
   const nodeIdsOfEntry = new Map();
   const entryNodeRows = db.prepare(`SELECT gen.entry_id, gen.node_id FROM graph_entry_nodes gen
       WHERE gen.entry_id IN (${entryRows.length ? entryRows.map(() => '?').join(',') : 'NULL'})`)
-    .all(...entryRows.map((row) => Number(row.id)));
+    .all(...entryRows.map((row: any) => Number(row.id)));
   for (const row of entryNodeRows) {
     const key = Number(row.entry_id);
     if (!nodeIdsOfEntry.has(key)) nodeIdsOfEntry.set(key, []);
     nodeIdsOfEntry.get(key).push(Number(row.node_id));
   }
 
-  const entries = entryRows.map((row) => ({
+  const entries = entryRows.map((row: any) => ({
     id: Number(row.id),
     memory_id: Number(row.source_memory_id),
     entry_type: row.entry_type,
@@ -1242,7 +1242,7 @@ function graphSnapshot(db, { limit = 500, status = 'active', sessionId = null }:
  *          confidence?:number, weight?:number, metadata?:object}} o
  * @returns {number|null} edge id
  */
-function linkNodes(db, {
+function linkNodes(db: any, {
   memoryId,
   sourceKey,
   targetKey,
@@ -1260,12 +1260,12 @@ function linkNodes(db, {
 }
 
 /** linkNodes 的事务内实现：补节点 + 连边必须一起生效。 */
-function linkNodesInTx(db, {
+function linkNodesInTx(db: any, {
   memoryId, sourceKey, targetKey, relationType, confidence, weight, metadata,
 }: any) {
   const mid = Number(memoryId);
   const now = nowIso();
-  const ensureNode = (key) => {
+  const ensureNode = (key: any) => {
     const existing = db.prepare('SELECT id FROM graph_nodes WHERE node_key = ?').get(key);
     if (existing) return Number(existing.id);
     const idx = key.indexOf(':');
@@ -1303,7 +1303,7 @@ module.exports = {
   archiveFilterSql,
   toEntryFtsQuery,
   // 写入
-  upsertNodes: (db, nodes) => (Array.isArray(nodes) ? nodes.map((n) => upsertNode(db, n)) : []),
+  upsertNodes: (db: any, nodes: any) => (Array.isArray(nodes) ? nodes.map((n: any) => upsertNode(db, n)) : []),
   upsertEntities,
   replaceMemoryGraph,
   linkNodes,

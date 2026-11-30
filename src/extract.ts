@@ -55,16 +55,16 @@ const PREFERENCE_PATTERNS = /喜欢|讨厌|偏好|偏爱|最爱|不喜欢|热衷
 // 过去/完成状态标记：与未来计划互斥，避免「昨天已经完成调试」被判为 PLANNED。
 const PAST_STATE_PATTERNS = /昨天|前天|上周|去年|前年|上个?月|已经|曾经|刚刚|刚才|完成了|做过了|去过了|吃过了|看过了|结束了/u;
 
-const WEEKDAY_INDEX = Object.freeze({ 一: 0, 二: 1, 三: 2, 四: 3, 五: 4, 六: 5, 日: 6, 天: 6 });
+const WEEKDAY_INDEX: Record<string, any> = Object.freeze({ 一: 0, 二: 1, 三: 2, 四: 3, 五: 4, 六: 5, 日: 6, 天: 6 });
 
 // ── 泛称识别（O17；同 upstream memory_processor_parse._GENERIC_*）──────────
 // 分两档，语境不同：
 //   永远泛化：这些词本身就是「不知道是谁」的占位，出现在摘要里一定是模型偷懒。
 //   语境泛化：「群成员 / 某人 / 有人」只有在**后面紧跟言语动词**时才是指代不清；
 //     「有人敲门」「群里有人发了红包」这类叙述是正常内容，不该被判低质量。
-const ALWAYS_GENERIC_NOUNS = Object.freeze(['某群成员', '某用户']);
-const CONTEXTUAL_GENERIC_NOUNS = Object.freeze(['群成员', '某人', '某个人', '有人']);
-const GENERIC_LABELS = Object.freeze([
+const ALWAYS_GENERIC_NOUNS: readonly any[] = Object.freeze(['某群成员', '某用户']);
+const CONTEXTUAL_GENERIC_NOUNS: readonly any[] = Object.freeze(['群成员', '某人', '某个人', '有人']);
+const GENERIC_LABELS: readonly any[] = Object.freeze([
   ...ALWAYS_GENERIC_NOUNS, ...CONTEXTUAL_GENERIC_NOUNS, '用户', '对方',
 ]);
 const GENERIC_SPEECH_VERBS = '(?:说|问|询问|表示|提到|提及|回复|指出|吐槽|告诉|讨论|聊|分享|认为|称|建议|提出|发了|发送)';
@@ -91,23 +91,23 @@ const DEFAULT_TRIGGER_TURNS = 6;
 const DEFAULT_MAX_BUFFER_CHARS = 12000;
 const DEFAULT_TIMEOUT_MS = 120000;
 
-function clamp01(n) {
+function clamp01(n: any) {
   const v = Number(n);
   if (!Number.isFinite(v)) return 0;
   return Math.min(1, Math.max(0, v));
 }
 
-function num(value, fallback) {
+function num(value: any, fallback: any) {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
 
-function pad(n) {
+function pad(n: any) {
   return String(n).padStart(2, '0');
 }
 
 /** 本地时间 `YYYY-MM-DD HH:mm:ss`。 */
-function stampFull(tsSec) {
+function stampFull(tsSec: any) {
   const d = new Date(Number(tsSec) * 1000);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} `
     + `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -117,14 +117,14 @@ function stampFull(tsSec) {
  * 解析中文星期表达式（同 atom_classifier._parse_weekday_time）。
  * @returns {number|null} 秒级时间戳
  */
-function parseWeekdayTime(text, nowSec) {
+function parseWeekdayTime(text: any, nowSec: any) {
   const match = String(text || '').match(/(上周|本周|下下周|下周)?周([一二三四五六日天])/u);
   if (!match) return null;
   const prefix = match[1] || '';
   const targetWeekday = WEEKDAY_INDEX[match[2]];
   const nowDate = new Date(Number(nowSec) * 1000);
   const nowWeekday = (nowDate.getDay() + 6) % 7; // 周一=0
-  let daysDelta;
+  let daysDelta: any;
   if (prefix === '上周') daysDelta = targetWeekday - nowWeekday - 7;
   else if (prefix === '本周') daysDelta = targetWeekday - nowWeekday;
   else if (prefix === '下周') daysDelta = targetWeekday - nowWeekday + 7;
@@ -137,19 +137,19 @@ function parseWeekdayTime(text, nowSec) {
  * 从中文时间表达里尽量解析绝对时间戳（同 atom_classifier._parse_event_time）。
  * @returns {number|null} 秒级时间戳；解析不到返回 null
  */
-function parseEventTime(text, nowSec = Date.now() / 1000) {
+function parseEventTime(text: any, nowSec: any = Date.now() / 1000) {
   const t = String(text || '');
   const now = Number(nowSec);
   const day = 86400;
-  const offsets = { 前天: -2 * day, 昨天: -1 * day, 今天: 0, 明天: 1 * day, 后天: 2 * day, 大后天: 3 * day };
-  for (const [word, offset] of Object.entries(offsets)) {
+  const offsets: any = { 前天: -2 * day, 昨天: -1 * day, 今天: 0, 明天: 1 * day, 后天: 2 * day, 大后天: 3 * day };
+  for (const [word, offset] of Object.entries(offsets) as Array<[string, number]>) {
     if (t.includes(word)) return now + offset;
   }
   const weekday = parseWeekdayTime(t, now);
   if (weekday !== null) return weekday;
 
-  const weekOffsets = { 上周: -7 * day, 本周: 0, 下下周: 14 * day, 下周: 7 * day };
-  for (const [word, offset] of Object.entries(weekOffsets)) {
+  const weekOffsets: any = { 上周: -7 * day, 本周: 0, 下下周: 14 * day, 下周: 7 * day };
+  for (const [word, offset] of Object.entries(weekOffsets) as Array<[string, number]>) {
     if (t.includes(word)) return now + offset;
   }
   // 显式完整日期：2025-01-14 / 2025/01/14 / 2025年1月14日（同 upstream 2.15.1）
@@ -188,7 +188,7 @@ function parseEventTime(text, nowSec = Date.now() / 1000) {
  *
  * @returns {{type:string, confidence:number, eventTime:number|null}}
  */
-function classifyAtom(text, nowSec = Date.now() / 1000) {
+function classifyAtom(text: any, nowSec: any = Date.now() / 1000) {
   const t = String(text || '');
   const now = Number(nowSec);
   const hasTime = TIME_INDICATORS.test(t);
@@ -212,7 +212,7 @@ function classifyAtom(text, nowSec = Date.now() / 1000) {
 }
 
 /** 本地日历日的零点（秒级时间戳），用于「按日期而不是按时刻」比较过去/未来。 */
-function startOfLocalDay(tsSec) {
+function startOfLocalDay(tsSec: any) {
   const d = new Date(Number(tsSec) * 1000);
   if (Number.isNaN(d.getTime())) return Number.NaN;
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 1000;
@@ -222,7 +222,7 @@ function startOfLocalDay(tsSec) {
  * TTL 与衰减类型（同 memory_atom.compute_ttl）。
  * @returns {{ttlDays:number, decayType:string}}
  */
-function computeTtl(atomType, importance = 0.5, reinforcementCount = 0, eventTime = null, nowSec = Date.now() / 1000) {
+function computeTtl(atomType: any, importance: any = 0.5, reinforcementCount: any = 0, eventTime: any = null, nowSec: any = Date.now() / 1000) {
   const config = atom.ttlConfigFor(atomType);
   let baseTtl = num(config.baseTtl, 30);
   if (atomType === atom.AtomType.PLANNED && eventTime !== null && eventTime !== undefined) {
@@ -260,9 +260,9 @@ function classifyAtoms({
   personaId = null,
   nowSec = Date.now() / 1000,
 }: any = {}) {
-  const entities = [...graph.dedupePreserveOrder(topics), ...graph.dedupePreserveOrder(participants)];
+  const entities: any = [...graph.dedupePreserveOrder(topics), ...graph.dedupePreserveOrder(participants)];
   const importance = clamp01(parentImportance);
-  const out = [];
+  const out: any = [];
   const seen = new Set();
   for (const rawFact of Array.isArray(keyFacts) ? keyFacts : []) {
     const fact = String(rawFact || '').trim();
@@ -290,18 +290,18 @@ function classifyAtoms({
 
 // ── LLM 输出解析（upstream memory_processor_parse.py）─────────────────
 
-function ensureList(value) {
-  if (Array.isArray(value)) return value.map((item) => String(item ?? '')).filter((item) => item.trim());
+function ensureList(value: any) {
+  if (Array.isArray(value)) return value.map((item: any) => String(item ?? '')).filter((item: any) => item.trim());
   if (typeof value === 'string') return value.trim() ? [value.trim()] : [];
   return [];
 }
 
-function validateSentiment(value) {
+function validateSentiment(value: any) {
   const s = String(value || '').trim().toLowerCase();
   return ['positive', 'neutral', 'negative'].includes(s) ? s : 'neutral';
 }
 
-function validateImportance(value) {
+function validateImportance(value: any) {
   const n = Number(value);
   return Number.isFinite(n) ? clamp01(n) : 0.5;
 }
@@ -321,7 +321,7 @@ function validateImportance(value) {
  * @param {Iterable<string>} [participantNames] - 本段对话里出现过的真实昵称
  * @returns {string|null} 拒绝原因；通过时返回 null
  */
-function summaryQualityRejection(structuredData, participantNames = []) {
+function summaryQualityRejection(structuredData: any, participantNames: any = []) {
   const summary = String(structuredData?.summary || '').trim();
   const keyFacts = ensureList(structuredData?.key_facts);
   if (!summary || summary.length < 10) return 'summary_too_short';
@@ -329,7 +329,7 @@ function summaryQualityRejection(structuredData, participantNames = []) {
   // 截断残片：字段被截断时容易产出「,」「；」这类纯标点条目。
   // 注意 **不能** 照搬上游的 `\w`：Python 的 `\w` 默认匹配 Unicode 字母（中文算 word char），
   // 而 JS 的 `\w` 只匹配 [A-Za-z0-9_]，照搬会把所有中文 key_fact 判成无效。
-  if (keyFacts.some((fact) => !WORD_CHAR.test(String(fact)))) return 'invalid_key_fact';
+  if (keyFacts.some((fact: any) => !WORD_CHAR.test(String(fact)))) return 'invalid_key_fact';
   const rawImportance = Number(structuredData?.importance ?? 0.5);
   if (!Number.isFinite(rawImportance) || rawImportance < 0 || rawImportance > 1) return 'invalid_importance';
 
@@ -338,12 +338,12 @@ function summaryQualityRejection(structuredData, participantNames = []) {
     // 长昵称优先替换，避免「用户小王」被「用户」先切掉一半。
     let probe = summary;
     const names = [...new Set(
-      [...(participantNames || [])].map((n) => String(n || '').trim()).filter(Boolean),
-    )].sort((a, b) => b.length - a.length);
+      [...(participantNames || [])].map((n: any) => String(n || '').trim()).filter(Boolean),
+    )].sort((a: any, b: any) => b.length - a.length);
     for (const name of names) {
       // 昵称本身只是裸占位词（「用户」「有人」）时不豁免，否则等于取消这条规则
       if (GENERIC_LABELS.includes(name)) continue;
-      if (!GENERIC_LABELS.some((term) => name.includes(term))) continue;
+      if (!GENERIC_LABELS.some((term: any) => name.includes(term))) continue;
       probe = probe.split(name).join(' ');
     }
     const match = probe.match(GENERIC_REFERENCE);
@@ -356,7 +356,7 @@ function summaryQualityRejection(structuredData, participantNames = []) {
  * 总结质量校验（同 memory_processor_parse.validate_summary_quality）。
  * @returns {'normal'|'low'} 契约保持不变；需要原因时用 summaryQualityRejection
  */
-function validateSummaryQuality(data, participantNames = []) {
+function validateSummaryQuality(data: any, participantNames: any = []) {
   return summaryQualityRejection(data, participantNames) ? 'low' : 'normal';
 }
 
@@ -368,8 +368,8 @@ function validateSummaryQuality(data, participantNames = []) {
  * @param {{isGroupChat?:boolean, participantNames?:Iterable<string>}} [o]
  * @returns {Record<string, any>}
  */
-function normalizeParsedSummary(raw, { isGroupChat = false, participantNames = [] }: any = {}) {
-  let data;
+function normalizeParsedSummary(raw: any, { isGroupChat = false, participantNames = [] }: any = {}) {
+  let data: any;
   if (Array.isArray(raw)) data = { atoms: raw };
   else if (raw && typeof raw === 'object') data = { ...raw };
   else if (typeof raw === 'string') data = { summary: raw };
@@ -382,13 +382,13 @@ function normalizeParsedSummary(raw, { isGroupChat = false, participantNames = [
   data.participants = ensureList(data.participants);
   data.sentiment = validateSentiment(data.sentiment);
   data.importance = validateImportance(data.importance);
-  data.atoms = Array.isArray(data.atoms) ? data.atoms.filter((item) => item && typeof item === 'object') : [];
+  data.atoms = Array.isArray(data.atoms) ? data.atoms.filter((item: any) => item && typeof item === 'object') : [];
   data.superseded_memory_ids = [...new Set(ensureList(data.superseded_memory_ids)
-    .map(Number).filter(id => Number.isInteger(id) && id > 0))];
+    .map(Number).filter((id: any) => Number.isInteger(id) && id > 0))];
   // DSH 侧没有 AstrBot 的 sender-identity 图层，私聊也保留 participants（用于图谱人物节点）
   data.interaction_type = isGroupChat ? 'group_chat' : 'private_chat';
   // 既有参与者（真实昵称）也要参与豁免判断：模型给的 participants 未必全
-  const namesForQuality = [
+  const namesForQuality: any = [
     ...(participantNames || []),
     ...data.participants,
   ];
@@ -400,8 +400,8 @@ function normalizeParsedSummary(raw, { isGroupChat = false, participantNames = [
 /**
  * 拼装记忆检索语料：summary | key_facts（同 memory_processor_build._build_storage_format）。
  */
-function buildRichContent(summary, keyFacts, fallbackExcerpt = '') {
-  const parts = [];
+function buildRichContent(summary: any, keyFacts: any, fallbackExcerpt: any = '') {
+  const parts: any = [];
   const s = String(summary || '').trim();
   if (s) parts.push(s);
   const facts = ensureList(keyFacts).slice(0, 5);
@@ -417,13 +417,13 @@ const DIALOG_META_PREFIX = /^\s*((?:TA|ta|Ta|用户|对方|他|她|我))\s*(?:�
  * 把对用户的代称统一成配置的称呼（默认「用户」）。
  * 只改人称代词，正文里的其它词不动。
  */
-function applyAddressStyle(text, userTitle = '用户') {
+function applyAddressStyle(text: any, userTitle: any = '用户') {
   const title = String(userTitle || '用户').trim() || '用户';
   let out = String(text || '');
   // 句子开头或标点后的代称
   // 先处理「禁用 TA / 别用用户」这类**在谈论这个称呼本身**的片段，改成中性说法
-  out = out.replace(/(?:禁用|禁止|别用|不要用|不用|不再用|别说)\s*(?:TA|ta|Ta|用户|对方)/gu, (m) => m.replace(/(?:TA|ta|Ta|用户|对方)/u, '其它称呼'));
-  out = out.replace(/(?:^|[，,。；;：:！!？?\s])(?:TA|ta|Ta)(?=[\s\u4e00-\u9fff，,。；;：:！!？?]|$)/gu, (m) => (m.length > 2 ? m[0] : '') + title);
+  out = out.replace(/(?:禁用|禁止|别用|不要用|不用|不再用|别说)\s*(?:TA|ta|Ta|用户|对方)/gu, (m: any) => m.replace(/(?:TA|ta|Ta|用户|对方)/u, '其它称呼'));
+  out = out.replace(/(?:^|[，,。；;：:！!？?\s])(?:TA|ta|Ta)(?=[\s\u4e00-\u9fff，,。；;：:！!？?]|$)/gu, (m: any) => (m.length > 2 ? m[0] : '') + title);
   out = out.replace(/(^|[，,。；;：:！!？?\s])(?:用户|对方|该用户|这位用户|他|她)(?![们名的])/gu, `$1${title}`);
   // 句中出现但后面跟动词的（"TA 要求 / 用户 提到"）
   out = out.replace(/(?:TA|ta)\s*(?=要求|说|提到|反馈|确认|问|告诉|希望|想|决定|同意|让)/gu, `${title} `);
@@ -444,8 +444,8 @@ const RULE_SIGNALS = /(以后|从此|一律|禁止|别再|不要再|不准|只�
 const DECISION_SIGNALS = /(决定|约定|选型|架构|迁移|改成|默认用|根因|事故|bug|方案|取舍)/iu;
 const PROCESS_SIGNALS = /(完成|已改|已加|已修|修了|修复|新增|删了|删除|清理|重启|跑通|验证|提交|commit|合并|上线|部署|迁移完成)/iu;
 const WEAK_SIGNALS = /(寒暄|哈哈|谢谢|早上好|晚安|闲聊|早安)/u;
-const TYPE_PRIOR = { preference: 0.50, planned: 0.45, relational: 0.42, factual: 0.42, episodic: 0.28, unknown: 0.32 };
-function heuristicImportance(atomType, content) {
+const TYPE_PRIOR: any = { preference: 0.50, planned: 0.45, relational: 0.42, factual: 0.42, episodic: 0.28, unknown: 0.32 };
+function heuristicImportance(atomType: any, content: any) {
   const type = String(atomType || 'unknown');
   const text = String(content || '');
   let base = TYPE_PRIOR[type] ?? 0.32;
@@ -458,11 +458,11 @@ function heuristicImportance(atomType, content) {
 }
 
 /** 一批原子若 importance 全一样（模型偷懒），就用启发式拉开差距；否则取加权平均。 */
-function spreadImportance(list) {
+function spreadImportance(list: any) {
   if (!Array.isArray(list) || !list.length) return list;
-  const vals = list.map((a) => Number(a.importance));
+  const vals = list.map((a: any) => Number(a.importance));
   const uniform = (Math.max(...vals) - Math.min(...vals)) < 0.03;
-  return list.map((a) => {
+  return list.map((a: any) => {
     const h = heuristicImportance(a.atom_type, a.content);
     const mixed = uniform ? h : (0.6 * Number(a.importance) + 0.4 * h);
     return { ...a, importance: Math.min(0.92, Math.max(0.15, Number(mixed.toFixed(2)))) };
@@ -476,7 +476,7 @@ function spreadImportance(list) {
  * @param {number} maxChars
  * @returns {{content:string, truncated:boolean, full:string|null}}
  */
-function shortenAtomContent(text, maxChars = 60, userTitle = '用户') {
+function shortenAtomContent(text: any, maxChars: any = 60, userTitle: any = '用户') {
   const full = String(text || '').trim();
   if (!full) return { content: '', truncated: false, full: null };
   let out = full;
@@ -500,7 +500,7 @@ function shortenAtomContent(text, maxChars = 60, userTitle = '用户') {
 // ── 对话格式化（upstream memory_processor._format_conversation）────────
 
 /** 单条消息的发送者前缀（同 _format_sender_info）。 */
-function formatSenderInfo(message) {
+function formatSenderInfo(message: any) {
   const ts = num(message?.timestamp, Date.now() / 1000);
   const timeStr = stampFull(ts);
   const senderId = message?.sender_id ?? '';
@@ -527,8 +527,8 @@ function formatSenderInfo(message) {
  * @param {{maxChars?:number}} [o]
  * @returns {string}
  */
-function formatMessages(messages, { maxChars }: any = {}) {
-  const lines = [];
+function formatMessages(messages: any, { maxChars }: any = {}) {
+  const lines: any = [];
   for (const message of Array.isArray(messages) ? messages : []) {
     const content = String(message?.content ?? '').trim();
     if (!content) continue;
@@ -543,7 +543,7 @@ function formatMessages(messages, { maxChars }: any = {}) {
 }
 
 /** 多个不同发送者 → 视为群聊（DSH 侧没有 AstrBot 的 MessageType，用启发式）。 */
-function detectGroupChat(messages) {
+function detectGroupChat(messages: any) {
   const senders = new Set();
   for (const message of Array.isArray(messages) ? messages : []) {
     const id = String(message?.sender_id || '').trim();
@@ -563,7 +563,7 @@ function detectGroupChat(messages) {
  * @param {Array<Record<string, any>>} messages
  * @returns {string[]}
  */
-function participantNamesOf(messages) {
+function participantNamesOf(messages: any) {
   const names = new Set();
   for (const message of Array.isArray(messages) ? messages : []) {
     const name = String(message?.sender_name || '').trim();
@@ -593,13 +593,13 @@ function participantNamesOf(messages) {
  * `session-reference`、`action-cards`、`ptc-mode`、`schedule`（定时任务触发）、
  * `working-directory`、`user-approval`、以及本插件自己的 `livingmemory`。
  */
-const HUMAN_SOURCE_KINDS = Object.freeze(['user', 'user-question-reply']);
+const HUMAN_SOURCE_KINDS: readonly any[] = Object.freeze(['user', 'user-question-reply']);
 
 /**
  * 从消息行里取出去重后的 source.kind（存在 metadata.source，由 index.ts 采集时写入）。
  * @returns {string|null} 没有记录时返回 null
  */
-function sourceKindOf(message) {
+function sourceKindOf(message: any) {
   const raw = message?.metadata;
   if (raw === undefined || raw === null || raw === '') return null;
   try {
@@ -625,7 +625,7 @@ function sourceKindOf(message) {
  * @param {Record<string, any>} message - messages 表行
  * @returns {{keep:boolean, kind:string|null, reason:string|null}}
  */
-function classifyMessageSource(message) {
+function classifyMessageSource(message: any) {
   const role = String(message?.role || '').trim();
   const kind = sourceKindOf(message);
   if (role && role !== 'user') return { keep: true, kind, reason: null };
@@ -643,9 +643,9 @@ function classifyMessageSource(message) {
  * @param {Array<Record<string, any>>} messages
  * @returns {{kept:Array<Record<string, any>>, dropped:Array<{id:any, kind:string|null, reason:string}>}}
  */
-function filterSyntheticMessages(messages) {
-  const kept = [];
-  const dropped = [];
+function filterSyntheticMessages(messages: any) {
+  const kept: any = [];
+  const dropped: any = [];
   for (const message of Array.isArray(messages) ? messages : []) {
     const verdict = classifyMessageSource(message);
     if (verdict.keep) kept.push(message);
@@ -677,10 +677,10 @@ function filterSyntheticMessages(messages) {
  * @param {Record<string, any>} message - messages 表行
  * @returns {{known:boolean, isToolRound:boolean, tools:string[]}}
  */
-function toolRoundInfo(message) {
+function toolRoundInfo(message: any) {
   const raw = message?.metadata;
   if (!raw) return { known: false, isToolRound: false, tools: [] };
-  let meta;
+  let meta: any;
   try {
     meta = typeof raw === 'string' ? JSON.parse(raw) : raw;
   } catch {
@@ -726,7 +726,7 @@ const DEFAULT_SPLIT_GAP_MINUTES = 180;
  * @param {{splitByDay?:boolean, gapMinutes?:number, minSegmentMessages?:number}} [o]
  * @returns {{index:number, reason:'day'|'gap'}|null} 切点（[0,index) 为本段）；无需切分返回 null
  */
-function findWindowSplitBoundary(messages, { splitByDay = true, gapMinutes = DEFAULT_SPLIT_GAP_MINUTES, minSegmentMessages = 2 }: any = {}) {
+function findWindowSplitBoundary(messages: any, { splitByDay = true, gapMinutes = DEFAULT_SPLIT_GAP_MINUTES, minSegmentMessages = 2 }: any = {}) {
   const list = Array.isArray(messages) ? messages : [];
   // 边界前的片段至少要 minSegmentMessages 条，否则「不足阈值跳过」会让会话永远推不动
   if (list.length <= minSegmentMessages) return null;
@@ -750,12 +750,12 @@ function findWindowSplitBoundary(messages, { splitByDay = true, gapMinutes = DEF
  * @returns {{segment:Array<Record<string, any>>, reason:string|null, pending:number}}
  *   segment=本段；reason=切分原因（null 表示整批就是一段）；pending=切完后还剩多少条
  */
-function planExtractionSegment(messages, { maxMessages = 200, splitByDay = true, gapMinutes = DEFAULT_SPLIT_GAP_MINUTES }: any = {}) {
+function planExtractionSegment(messages: any, { maxMessages = 200, splitByDay = true, gapMinutes = DEFAULT_SPLIT_GAP_MINUTES }: any = {}) {
   const list = Array.isArray(messages) ? messages : [];
   if (!list.length) return { segment: [], reason: null, pending: 0 };
   const limit = Math.max(2, Number(maxMessages) || 200);
   let slice = list;
-  let reason = null;
+  let reason: any = null;
   // 先按条数上限截断，再在上限内找自然边界（边界优先，避免把一天切成两半）
   if (list.length > limit) {
     slice = list.slice(0, limit);
@@ -770,7 +770,7 @@ function planExtractionSegment(messages, { maxMessages = 200, splitByDay = true,
 }
 
 /** 游标锚点：一批消息的最后一条（id + timestamp）。 */
-function cursorAnchorOf(messages) {
+function cursorAnchorOf(messages: any) {
   const list = Array.isArray(messages) ? messages : [];
   const last = list[list.length - 1];
   if (!last) return null;
@@ -778,7 +778,7 @@ function cursorAnchorOf(messages) {
 }
 
 /** 读取会话的抽取状态（存在 sessions.metadata，不新增表）。 */
-function readExtractState(db, sessionId) {
+function readExtractState(db: any, sessionId: any) {
   try {
     const row = db.prepare('SELECT metadata FROM sessions WHERE session_id = ?').get(sessionId);
     const meta = row?.metadata ? JSON.parse(row.metadata) : {};
@@ -789,11 +789,11 @@ function readExtractState(db, sessionId) {
 }
 
 /** 合并写回会话抽取状态；失败只记日志（状态丢失最多导致多抽一次，不至于崩）。 */
-function writeExtractState(db, sessionId, patch) {
+function writeExtractState(db: any, sessionId: any, patch: any) {
   try {
     const row = db.prepare('SELECT metadata FROM sessions WHERE session_id = ?').get(sessionId);
     const meta = row?.metadata ? JSON.parse(row.metadata) : {};
-    const next = { ...(meta && typeof meta === 'object' ? meta : {}), ...patch };
+    const next: any = { ...(meta && typeof meta === 'object' ? meta : {}), ...patch };
     db.prepare('UPDATE sessions SET metadata = ? WHERE session_id = ?').run(JSON.stringify(next), sessionId);
     return true;
   } catch {
@@ -814,7 +814,7 @@ function embeddingMode(cfg: any = {}) {
   return 'off';
 }
 
-const noopLogger = { debug() {}, info() {}, warn() {}, error() {} };
+const noopLogger: any = { debug() {}, info() {}, warn() {}, error() {} };
 
 // ── 可复用的基础设施（类方法与独立函数共用）─────────────────────────
 
@@ -822,7 +822,7 @@ const noopLogger = { debug() {}, info() {}, warn() {}, error() {} };
  * 新建一条写入操作日志（表结构同 upstream memory_write_ops）。
  * @returns {number|null} op id（失败返回 null，不影响主流程）
  */
-function writeOp(db, {
+function writeOp(db: any, {
   opType, memoryId = null, status = 'pending', step = 'started', payload = {}, error = null, logger,
 }: any = {}) {
   const log = logger || noopLogger;
@@ -833,18 +833,18 @@ function writeOp(db, {
         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`)
       .run(opType, memoryId, status, step, JSON.stringify(payload ?? {}), error, now, now);
     return Number(info.lastInsertRowid);
-  } catch (e) {
+  } catch (e: any) {
     log.error(`[extract] write_ops 插入失败: ${e.message}`);
     return null;
   }
 }
 
 /** 更新写入操作日志；failed 时 retry_count+1（供下轮巡检观察）。 */
-function updateOp(db, opId, { status, step, error = null, memoryId = null, payload = null }: any = {}) {
+function updateOp(db: any, opId: any, { status, step, error = null, memoryId = null, payload = null }: any = {}) {
   if (opId === null || opId === undefined) return;
   const now = dbm.nowSec();
-  const sets = ['status = ?', 'step = ?', 'error = ?', 'updated_at = ?'];
-  const args = [status, step, error, now];
+  const sets: any = ['status = ?', 'step = ?', 'error = ?', 'updated_at = ?'];
+  const args: any = [status, step, error, now];
   if (memoryId !== null && memoryId !== undefined) {
     sets.push('memory_id = ?');
     args.push(memoryId);
@@ -886,10 +886,10 @@ function llmEndpointList(cfg: any = {}) {
     ? extra
     : String(extra ?? '').split(/[,;\n]+/u);
   const client = llmModule && typeof llmModule.endpointList === 'function' ? llmModule.endpointList : null;
-  const raw = [cfg.llmBaseUrl, ...extraList];
+  const raw: any = [cfg.llmBaseUrl, ...extraList];
   if (client) return client(raw);
   // src/llm 是旧版时自己兜一层（行为与新实现一致）
-  const out = [];
+  const out: any = [];
   for (const item of raw) {
     const url = String(item ?? '').trim().replace(/\/+$/, '');
     if (url && !out.includes(url)) out.push(url);
@@ -941,12 +941,12 @@ async function callLlmJson({
   const attempts = Math.max(1, Math.floor(num(retries, 0)) + 1);
   const wantSessionRoute = String(cfg.llmRoute || 'fixed').trim().toLowerCase() === 'session';
   const tokenCap = num(maxTokens, num(cfg.llmMaxTokens, 4096));
-  const fixedRoute = {
+  const fixedRoute: any = {
     provider: String(cfg.llmProvider || '').trim(),
     model: String(cfg.llmModel || '').trim(),
   };
   const serviceRoute = wantSessionRoute ? route : fixedRoute;
-  let lastError = null;
+  let lastError: any = null;
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     if (signal && signal.aborted) {
@@ -973,7 +973,7 @@ async function callLlmJson({
             sessionId,
           });
           return parseLooseJson(text);
-        } catch (e) {
+        } catch (e: any) {
           const aborted = Boolean(signal && signal.aborted) || controller.signal.aborted || e?.name === 'AbortError';
           if (aborted) throw e;
           const routeLabel = `${serviceRoute.provider}/${serviceRoute.model}`;
@@ -1001,7 +1001,7 @@ async function callLlmJson({
         extraBody: cfg.llmExtraBody && typeof cfg.llmExtraBody === 'object' ? cfg.llmExtraBody : null,
         timeoutMs: budget,
         signal: controller.signal,
-        onEndpointFail: (info) => {
+        onEndpointFail: (info: any) => {
           log.warn(`[extract] 兼容直连端点不可用 ${info.baseUrl}，尝试下一个：${String(info.error?.message || info.error)}`);
           if (typeof onFallback === 'function') {
             try {
@@ -1015,13 +1015,13 @@ async function callLlmJson({
         },
       });
       return raw && typeof raw === 'object' && 'value' in raw ? raw.value : raw;
-    } catch (e) {
+    } catch (e: any) {
       lastError = e;
       const aborted = Boolean(signal && signal.aborted) || e?.name === 'AbortError';
       if (aborted) throw e;
       if (attempt >= attempts) break;
       log.warn(`[extract] LLM 调用失败，准备重试 (${attempt}/${attempts - 1}): ${String(e?.message || e)}`);
-      await new Promise((resolve) => setTimeout(resolve, Math.min(400, 100 * attempt)));
+      await new Promise((resolve: any) => setTimeout(resolve, Math.min(400, 100 * attempt)));
     } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', onAbort);
@@ -1031,7 +1031,7 @@ async function callLlmJson({
 }
 
 /** 宽松解析模型输出里的 JSON（复用 src/llm.js 的实现，缺失时退回 JSON.parse）。 */
-function parseLooseJson(text) {
+function parseLooseJson(text: any) {
   if (typeof llmModule.parseJsonLoose === 'function') return llmModule.parseJsonLoose(text);
   return JSON.parse(String(text || ''));
 }
@@ -1049,7 +1049,7 @@ async function callViaLlmService({ llmService, route, system, user, maxTokens, t
   const { randomUUID } = require('node:crypto');
   // 系统提示词走 messages 里的 system 角色 —— dsh-llm 的 request 没有 `system` 字段，
   // 塞进 options.system 会被静默忽略（提示词就丢了）。
-  const messages = [];
+  const messages: any = [];
   if (system && String(system).trim()) {
     messages.push({
       id: randomUUID(),
@@ -1072,15 +1072,15 @@ async function callViaLlmService({ llmService, route, system, user, maxTokens, t
   if (Number.isFinite(temperature)) controls.temperature = temperature;
   if (reasoningEffort) controls.reasoningEffort = reasoningEffort;
   const call = await llmService.prepareCall(controls, signal);
-  const options = {
+  const options: any = {
     ...(call.config || {}),           // 原样用 prepare 的结果，一个字段都不改
     messages,
     purpose: 'livingmemory-extract',
     ...(sessionId ? { sessionId } : {}),
     signal,
   };
-  const parts = [];
-  let failure = null;
+  const parts: any = [];
+  let failure: any = null;
   for await (const chunk of call.stream(options)) {
     if (!chunk || typeof chunk !== 'object') continue;
     if (chunk.type === 'text-delta' && typeof chunk.text === 'string') parts.push(chunk.text);
@@ -1111,21 +1111,21 @@ function resolveBatchEmbedder({ llm: llmClient = llmModule, cfg = {}, credential
   // cosine 静默退化成 0、召回永远不命中。这里在**实际返回后**立刻校验，宁可抛错。
   const expectedDim = num(cfg.embeddingDim, 0);
   if (typeof embedder === 'function') {
-    return async (texts, { signal }: any = {}) => {
-      const out = [];
+    return async (texts: any, { signal }: any = {}) => {
+      const out: any = [];
       for (const t of texts) out.push(await embedder(t, { signal }));
       return assertEmbeddingDimension(out, expectedDim);
     };
   }
   const client = llmClient && typeof llmClient.embed === 'function' ? llmClient : llmModule;
   const batchSize = Math.min(64, Math.max(1, num(cfg.embeddingBatch, 16)));
-  return async (texts, { signal }: any = {}) => {
-    const list = (texts || []).map((t) => String(t ?? ''));
+  return async (texts: any, { signal }: any = {}) => {
+    const list = (texts || []).map((t: any) => String(t ?? ''));
     if (!list.length) return [];
     const resolver = typeof client.resolveKey === 'function' ? client.resolveKey : llmModule.resolveKey;
     const apiKey = await resolver(cfg.embeddingApiKeyRef, credentials);
     if (!apiKey) throw new Error(`缺少 embedding API key（${cfg.embeddingApiKeyRef || 'embeddingApiKeyRef'} 未解析到值）`);
-    const out = [];
+    const out: any = [];
     for (let i = 0; i < list.length; i += batchSize) {
       const batch = list.slice(i, i + batchSize);
       const vectors = await client.embed({
@@ -1154,7 +1154,7 @@ function resolveEmbedder({ llm: llmClient = llmModule, cfg = {}, credentials = n
   if (typeof embedder === 'function') {
     // 注入的 embedder 也要过维度守卫，否则测试/自定义来源可以绕过检查
     const expectedDim = num(cfg.embeddingDim, 0);
-    return async (text, opts: any = {}) => {
+    return async (text: any, opts: any = {}) => {
       const vector = await embedder(text, opts);
       assertEmbeddingDimension([vector], expectedDim);
       return vector;
@@ -1162,7 +1162,7 @@ function resolveEmbedder({ llm: llmClient = llmModule, cfg = {}, credentials = n
   }
   const client = llmClient && typeof llmClient.embed === 'function' ? llmClient : llmModule;
   const expectedDim = num(cfg.embeddingDim, 0);
-  return async (text, { signal }: any = {}) => {
+  return async (text: any, { signal }: any = {}) => {
     const resolver = typeof client.resolveKey === 'function' ? client.resolveKey : llmModule.resolveKey;
     const apiKey = await resolver(cfg.embeddingApiKeyRef, credentials);
     if (!apiKey) throw new Error(`缺少 embedding API key（${cfg.embeddingApiKeyRef || 'embeddingApiKeyRef'} 未解析到值）`);
@@ -1184,7 +1184,7 @@ function resolveEmbedder({ llm: llmClient = llmModule, cfg = {}, credentials = n
  * 给一条记忆写向量（仅 cfg.embedding === 'full'）。失败只记日志，返回 false。
  * @returns {Promise<boolean>} 是否成功写入
  */
-async function writeMemoryVector(db, {
+async function writeMemoryVector(db: any, {
   memoryId, text, cfg = {}, embedder = null, llm: llmClient = llmModule, credentials = null, logger, signal = null,
 }: any = {}) {
   if (embeddingMode(cfg) !== 'full') return false;
@@ -1196,7 +1196,7 @@ async function writeMemoryVector(db, {
     const client = llmClient && typeof llmClient.toBlob === 'function' ? llmClient : llmModule;
     dbm.updateMemory(db, memoryId, { vector: client.toBlob(vector) });
     return true;
-  } catch (e) {
+  } catch (e: any) {
     log.warn(`[extract] 向量写入失败（记忆 ${memoryId} 无向量）: ${e.message}`);
     return false;
   }
@@ -1243,7 +1243,7 @@ class MemoryExtractor {
   }
 
   /** 该会话当前在用的 provider/model；拿不到返回 null。 */
-  _sessionRoute(sessionId) {
+  _sessionRoute(sessionId: any) {
     try {
       if (typeof this.routeResolver !== 'function') return null;
       const r = this.routeResolver(String(sessionId || ''));
@@ -1264,20 +1264,20 @@ class MemoryExtractor {
    *   messages?:number, atoms?:number, embedded?:number, failed?:boolean, aborted?:boolean,
    *   error?:string, reason?:string, elapsedMs?:number}>}
    */
-  async run(sessionId, { force = false, signal, personaId = null, kind }: any = {}) {
+  async run(sessionId: any, { force = false, signal, personaId = null, kind }: any = {}) {
     const startedAt = Date.now();
     const sid = String(sessionId || '').trim();
     if (!sid) {
-      return { skipped: true, reason: 'missing-session', created: 0, merged: 0, ids: [], embedded: 0 };
+      return { skipped: true, reason: 'missing-session', created: 0, merged: 0, ids: [] as any[], embedded: 0 };
     }
     // O13：先剔除合成消息，阈值与分段都基于真实人类输入
     const initialScan = this._scanPending(sid);
     if (initialScan.dropped.length) {
-      dbm.markExtracted(this.db, initialScan.dropped.map((d) => Number(d.id)).filter(Number.isFinite));
+      dbm.markExtracted(this.db, initialScan.dropped.map((d: any) => Number(d.id)).filter(Number.isFinite));
     }
     const pending = initialScan.kept;
     if (!pending.length) {
-      return { skipped: true, reason: 'no-pending', created: 0, merged: 0, ids: [], messages: 0, embedded: 0, segments: 0 };
+      return { skipped: true, reason: 'no-pending', created: 0, merged: 0, ids: [] as any[], messages: 0, embedded: 0, segments: 0 };
     }
     const triggerTurns = Math.max(1, num(this.cfg.extractTriggerTurns, DEFAULT_TRIGGER_TURNS));
     if (!force && pending.length < triggerTurns) {
@@ -1286,7 +1286,7 @@ class MemoryExtractor {
         reason: 'below-trigger',
         created: 0,
         merged: 0,
-        ids: [],
+        ids: [] as any[],
         messages: pending.length,
         triggerTurns,
         embedded: 0,
@@ -1301,13 +1301,13 @@ class MemoryExtractor {
 
     let created = 0;
     let merged = 0;
-    const ids = [];
+    const ids: any = [];
     let atoms = 0;
     let embedded = 0;
     let consumed = 0;
     let segments = 0;
-    let lastReason = null;
-    let failure = null;
+    let lastReason: any = null;
+    let failure: any = null;
 
     for (let segmentIndex = 0; segmentIndex < maxSegments; segmentIndex += 1) {
       if (signal && signal.aborted) {
@@ -1321,9 +1321,9 @@ class MemoryExtractor {
       const available = scan.kept;
       if (scan.dropped.length) {
         // 合成消息直接标记已处理，否则它们会永远占据 pending 并反复触发阈值判断
-        dbm.markExtracted(this.db, scan.dropped.map((d) => Number(d.id)).filter(Number.isFinite));
+        dbm.markExtracted(this.db, scan.dropped.map((d: any) => Number(d.id)).filter(Number.isFinite));
         this.logger.debug(
-          `[extract] session=${sid} 跳过 ${scan.dropped.length} 条合成消息（${[...new Set(scan.dropped.map((d) => d.kind || 'unknown'))].join(',')}）`,
+          `[extract] session=${sid} 跳过 ${scan.dropped.length} 条合成消息（${[...new Set(scan.dropped.map((d: any) => d.kind || 'unknown'))].join(',')}）`,
         );
       }
       if (!available.length) break;
@@ -1343,7 +1343,7 @@ class MemoryExtractor {
       const conversation = formatMessages(messages, { maxChars: num(this.cfg.extractMaxBufferChars, DEFAULT_MAX_BUFFER_CHARS) });
       if (!conversation) {
         // 全是空消息：直接标记以便不再反复占位（无内容可抽）
-        dbm.markExtracted(this.db, messages.map((m) => m.id));
+        dbm.markExtracted(this.db, messages.map((m: any) => m.id));
         writeExtractState(this.db, sid, { extract_pending: null });
         consumed += messages.length;
         segments += 1;
@@ -1381,7 +1381,7 @@ class MemoryExtractor {
           parsed, sessionId: sid, personaId, groupChat, source: 'auto', messages, signal,
         });
         // 只有成功落库才推进游标（失败时消息保持未抽取，下一轮重试）
-        dbm.markExtracted(this.db, messages.map((m) => m.id));
+        dbm.markExtracted(this.db, messages.map((m: any) => m.id));
         writeExtractState(this.db, sid, { extract_pending: null, last_extract_at: dbm.nowSec() });
         this._updateOp(opId, {
           status: 'done',
@@ -1399,7 +1399,7 @@ class MemoryExtractor {
         consumed += messages.length;
         segments += 1;
         lastReason = null;
-      } catch (e) {
+      } catch (e: any) {
         const aborted = Boolean(signal && signal.aborted) || e?.name === 'AbortError';
         const nextRetry = retryCount + 1;
         this._fail(opId, e, { signal, messages, sessionId: sid, startedAt, step: 'llm_call', segment: segmentIndex + 1 });
@@ -1411,7 +1411,7 @@ class MemoryExtractor {
         if (nextRetry > maxRetries) {
           // 连续失败到上限：放弃这一段并**推进游标**，否则它会永久堵住后面的 backlog。
           // 跳过不等于丢失 —— 消息仍在 messages 表里，只是不再参与抽取。
-          dbm.markExtracted(this.db, messages.map((m) => m.id));
+          dbm.markExtracted(this.db, messages.map((m: any) => m.id));
           writeExtractState(this.db, sid, { extract_pending: null });
           this.logger.warn(
             `[extract] session=${sid} 第 ${segmentIndex + 1} 段连续失败 ${retryCount} 次，放弃并推进游标（消息 ${messages.length} 条）`,
@@ -1497,13 +1497,13 @@ class MemoryExtractor {
    * @returns {{kept:Array<Record<string, any>>, dropped:Array<{id:any,kind:string|null,reason:string}>,
    *   all:Array<Record<string, any>>}}
    */
-  _scanPending(sessionId) {
+  _scanPending(sessionId: any) {
     const all = dbm.pendingMessages(this.db, sessionId, num(this.cfg.extractMaxMessages, 200));
     const { kept, dropped } = filterSyntheticMessages(all);
     return { kept, dropped, all };
   }
 
-  _planSegment(available, { force = false, triggerTurns = DEFAULT_TRIGGER_TURNS, sessionId = null }: any = {}) {
+  _planSegment(available: any, { force = false, triggerTurns = DEFAULT_TRIGGER_TURNS, sessionId = null }: any = {}) {
     const list = Array.isArray(available) ? available : [];
     const state = sessionId ? readExtractState(this.db, String(sessionId)) : {};
     const pendingWin = state && typeof state.extract_pending === 'object' ? state.extract_pending : null;
@@ -1520,7 +1520,7 @@ class MemoryExtractor {
       // 锚点不完整时退回按 id 上界（id 单调递增，比时间戳更可靠）
       const useTime = Number.isFinite(lastTs) && Number.isFinite(lastId);
       const bounded = (Number.isFinite(lastId) || useTime)
-        ? list.filter((m) => {
+        ? list.filter((m: any) => {
           const id = Number(m.id);
           if (!useTime) return Number.isFinite(lastId) ? id <= lastId : false;
           const ts = Number(m.timestamp);
@@ -1554,12 +1554,12 @@ class MemoryExtractor {
    * @param {{sessionId?:string|null, personaId?:string|null, source?:string,
    *          signal?:AbortSignal, kind?:'private'|'group'}} [o]
    */
-  async extractText(text, {
+  async extractText(text: any, {
     sessionId = null, personaId = null, source = 'manual', signal, kind = 'private',
   }: any = {}) {
     const startedAt = Date.now();
     const content = String(text || '').trim();
-    if (!content) return { skipped: true, reason: 'empty-text', created: 0, merged: 0, ids: [], embedded: 0 };
+    if (!content) return { skipped: true, reason: 'empty-text', created: 0, merged: 0, ids: [] as any[], embedded: 0 };
 
     const budget = num(this.cfg.extractMaxBufferChars, DEFAULT_MAX_BUFFER_CHARS);
     const clipped = budget > 0 && content.length > budget ? content.slice(content.length - budget) : content;
@@ -1594,14 +1594,14 @@ class MemoryExtractor {
         embedded: persisted.embedded,
         elapsedMs: Date.now() - startedAt,
       };
-    } catch (e) {
+    } catch (e: any) {
       return this._fail(opId, e, { signal, messages: [], sessionId, startedAt, step: 'llm_call' });
     }
   }
 
   // ── 失败收尾 ───────────────────────────────────────────
 
-  _fail(opId, error, { signal, messages, sessionId, startedAt, step }: any) {
+  _fail(opId: any, error: any, { signal, messages, sessionId, startedAt, step }: any) {
     const aborted = Boolean(signal && signal.aborted) || error?.name === 'AbortError';
     const message = String(error?.message || error || 'unknown error');
     try {
@@ -1611,7 +1611,7 @@ class MemoryExtractor {
         error: message,
         payload: { sessionId, messages: messages.length },
       });
-    } catch (e) {
+    } catch (e: any) {
       this.logger.error(`[extract] 写 write_ops 失败: ${e.message}`);
     }
     this.logger.warn(
@@ -1623,7 +1623,7 @@ class MemoryExtractor {
       aborted,
       created: 0,
       merged: 0,
-      ids: [],
+      ids: [] as any[],
       messages: Array.isArray(messages) ? messages.length : 0,
       embedded: 0,
       error: message,
@@ -1694,7 +1694,7 @@ class MemoryExtractor {
       signal,
       logger: this.logger,
       retries: 0,
-      onFallback: (info) => {
+      onFallback: (info: any) => {
         if (typeof this.diag !== 'function') return;
         try { this.diag({ ev: 'llm-fallback', sid: sessionId, ...info }); } catch { /* ignore */ }
       },
@@ -1723,12 +1723,12 @@ class MemoryExtractor {
   }
 
   /** 作为「已有记忆」提示，避免重复抽取（同 dedupe 提示思路）。 */
-  _recentMemoriesForPrompt(sessionId) {
+  _recentMemoriesForPrompt(sessionId: any) {
     try {
       const rows = sessionId
         ? this.db.prepare('SELECT content FROM memories WHERE session_id = ? ORDER BY updated_at DESC LIMIT 5').all(sessionId)
         : this.db.prepare('SELECT content FROM memories ORDER BY updated_at DESC LIMIT 5').all();
-      return rows.map((row) => String(row.content || '')).filter(Boolean);
+      return rows.map((row: any) => String(row.content || '')).filter(Boolean);
     } catch {
       return [];
     }
@@ -1742,13 +1742,13 @@ class MemoryExtractor {
    */
   async _persist({ parsed, sessionId, personaId, groupChat, source, messages = [], signal = null }: any) {
     const atoms = this._atomsFromParsed(parsed, { sessionId, personaId });
-    const ids = [];
+    const ids: any = [];
     const supersededIds = Array.isArray(parsed.superseded_memory_ids) ? parsed.superseded_memory_ids : [];
     let created = 0;
     let merged = 0;
     let embedded = 0;
     let superseded = 0;
-    const pendingVectors = []; // 循环末尾批量算（见 resolveBatchEmbedder）
+    const pendingVectors: any = []; // 循环末尾批量算（见 resolveBatchEmbedder）
     const sourceTurns = Array.isArray(messages) && messages.length
       ? `${messages[0].id}-${messages[messages.length - 1].id}`
       : null;
@@ -1763,7 +1763,7 @@ class MemoryExtractor {
       }
       // 只放「这条原子自己的」信息；整段 summary/key_facts 不再复制进每条记忆
       //（旧做法让看板里每条都显示同一坨几百字，看起来一模一样且特别长）
-      const meta = {
+      const meta: any = {
         source,
         atom_index: index,
         atom_type: item.atom_type,
@@ -1828,12 +1828,12 @@ class MemoryExtractor {
   }
 
   /** 结构化总结 → 原子数组（优先用模型给的 atoms，否则规则分类 key_facts）。 */
-  _atomsFromParsed(parsed, { sessionId, personaId }: any) {
+  _atomsFromParsed(parsed: any, { sessionId, personaId }: any) {
     const parentImportance = validateImportance(parsed.importance);
     const topics = ensureList(parsed.topics).slice(0, 6);
     const participants = ensureList(parsed.participants).slice(0, 8);
 
-    const llmAtoms = [];
+    const llmAtoms: any = [];
     for (const raw of Array.isArray(parsed.atoms) ? parsed.atoms : []) {
       const content = String(raw.content ?? raw.text ?? raw.fact ?? '').trim();
       if (!content) continue;
@@ -1862,9 +1862,9 @@ class MemoryExtractor {
 
     const maxChars = Math.max(12, Number(this.cfg.atomMaxChars) || 60);
     /** 压短 + 按短文本去重；原文超限的存进 atom_full。 */
-    const shrink = (list) => {
+    const shrink = (list: any) => {
       const seen = new Set();
-      const out = [];
+      const out: any = [];
       for (const item of list) {
         const short = shortenAtomContent(item.content, maxChars, this.cfg.userTitle || '用户');
         short.content = applyAddressStyle(short.content, this.cfg.userTitle || '用户');
@@ -1892,14 +1892,14 @@ class MemoryExtractor {
   }
 
   /** 近重复检测：FTS 拉候选 → 余弦（有向量）或词面 Jaccard 比较。 */
-  _findDuplicate(item, { sessionId }: any) {
+  _findDuplicate(item: any, { sessionId }: any) {
     const tokens = tokenizeQuery(item.content);
     const ftsQuery = toFtsQuery(tokens);
     if (!ftsQuery) return null;
-    let candidates = [];
+    let candidates: any = [];
     try {
       candidates = dbm.searchFts(this.db, ftsQuery, 8);
-    } catch (e) {
+    } catch (e: any) {
       this.logger.warn(`[extract] 近重复检索失败，跳过去重: ${e.message}`);
       return null;
     }
@@ -1916,7 +1916,7 @@ class MemoryExtractor {
   }
 
   /** 命中近重复：保留原记忆，强化计数与重要性，并记录合并来源。 */
-  _mergeInto(row, { atom: item, parsed, distance }: any) {
+  _mergeInto(row: any, { atom: item, parsed, distance }: any) {
     const importance = Math.max(clamp01(Number(row.importance) || 0.5), clamp01(item.importance));
     const meta = row.meta && typeof row.meta === 'object' ? { ...row.meta } : {};
     meta.merged_from = Array.isArray(meta.merged_from) ? meta.merged_from : [];
@@ -1932,14 +1932,14 @@ class MemoryExtractor {
   }
 
   /** 写图谱（同 graph_memory_manager._store_graph_structure 的原子路径）。 */
-  _writeGraph(memoryId, item, { sessionId, personaId, topics = [], participants = [] }: any) {
+  _writeGraph(memoryId: any, item: any, { sessionId, personaId, topics = [], participants = [] }: any) {
     try {
       const factKey = graph.makeNodeKey('fact', item.content);
       const entities: any[] = [{ type: 'fact', value: item.content, metadata: { atom_type: item.atom_type } }];
       for (const topic of graph.dedupePreserveOrder(topics)) entities.push({ type: 'topic', value: topic });
       for (const person of graph.dedupePreserveOrder(participants)) entities.push({ type: 'person', value: person });
 
-      const relationEdges = [];
+      const relationEdges: any = [];
       for (const topic of graph.dedupePreserveOrder(topics)) {
         relationEdges.push({
           source: graph.makeNodeKey('topic', topic),
@@ -1982,7 +1982,7 @@ class MemoryExtractor {
         importance: item.importance,
         atomType: item.atom_type,
       });
-    } catch (e) {
+    } catch (e: any) {
       this.logger.warn(`[extract] 图谱写入失败（记忆 ${memoryId} 已入库）: ${e.message}`);
     }
   }
@@ -1992,14 +1992,14 @@ class MemoryExtractor {
    * @param {Array<{id:number, content:string}>} items
    * @returns {Promise<number>} 成功写入条数
    */
-  async _writeVectors(items, { signal }: any = {}) {
+  async _writeVectors(items: any, { signal }: any = {}) {
     if (embeddingMode(this.cfg) !== 'full' || !items || !items.length) return 0;
     const client = this.llm && typeof this.llm.toBlob === 'function' ? this.llm : llmModule;
     try {
       const batch = resolveBatchEmbedder({
         llm: this.llm, cfg: this.cfg, credentials: this.credentials, embedder: this.embedder,
       });
-      const vectors = await batch(items.map((x) => x.content), { signal });
+      const vectors = await batch(items.map((x: any) => x.content), { signal });
       let ok = 0;
       for (let i = 0; i < items.length; i += 1) {
         const v = vectors[i];
@@ -2008,7 +2008,7 @@ class MemoryExtractor {
         ok += 1;
       }
       return ok;
-    } catch (e) {
+    } catch (e: any) {
       this.logger.warn(`[extract] 批量向量失败（${items.length} 条），退回逐条：${e.message}`);
       let ok = 0;
       for (const it of items) {
@@ -2019,7 +2019,7 @@ class MemoryExtractor {
   }
 
   /** 可选向量写入（cfg.embedding === 'full'）；失败只记日志，不影响记忆落库。 */
-  async _writeVector(memoryId, text, { signal }: any = {}) {
+  async _writeVector(memoryId: any, text: any, { signal }: any = {}) {
     const ok = await writeMemoryVector(this.db, {
       memoryId,
       text,
@@ -2056,12 +2056,12 @@ class MemoryExtractor {
   // ── write_ops 审计 ─────────────────────────────────────
 
   /** 新建一条写入操作日志（表结构同 upstream memory_write_ops）。 */
-  _writeOp(opts) {
+  _writeOp(opts: any) {
     return writeOp(this.db, { ...opts, logger: this.logger });
   }
 
   /** 更新写入操作日志；失败时 retry_count+1（供下轮巡检观察）。 */
-  _updateOp(opId, patch) {
+  _updateOp(opId: any, patch: any) {
     updateOp(this.db, opId, patch);
   }
 }
@@ -2075,7 +2075,7 @@ class MemoryExtractor {
  * @param {Record<string, any>} row - memories 行（可含 content_tokens）
  * @returns {number} 0..1
  */
-function contentSimilarity(content, row) {
+function contentSimilarity(content: any, row: any) {
   const setA = new Set(tokenizeQuery(content));
   const setB = new Set(
     typeof row?.content_tokens === 'string' && row.content_tokens
@@ -2097,25 +2097,25 @@ const RESUMMARIZE_MAX_CHARS = 2000;
 const RESUMMARIZE_PREVIOUS_CHARS = 200;
 
 /** 同会话最近几条记忆，作为理解指代（"他""那边"）的上下文。 */
-function relatedContextFor(db, row, limit = 4) {
+function relatedContextFor(db: any, row: any, limit: any = 4) {
   try {
     const rows = row.session_id
       ? db.prepare('SELECT content FROM memories WHERE session_id = ? AND id <> ? ORDER BY updated_at DESC LIMIT ?')
         .all(row.session_id, Number(row.id), limit)
       : db.prepare('SELECT content FROM memories WHERE id <> ? ORDER BY updated_at DESC LIMIT ?')
         .all(Number(row.id), limit);
-    return rows.map((item) => String(item.content || '')).filter(Boolean);
+    return rows.map((item: any) => String(item.content || '')).filter(Boolean);
   } catch {
     return [];
   }
 }
 
 /** 词面近邻记忆（FTS），让模型知道库里已有什么，避免重写后与他人重复。 */
-function similarMemoriesFor(db, row, limit = 3) {
+function similarMemoriesFor(db: any, row: any, limit: any = 3) {
   try {
     const ftsQuery = toFtsQuery(tokenizeQuery(row.content || ''));
     if (!ftsQuery) return [];
-    const out = [];
+    const out: any = [];
     for (const hit of dbm.searchFts(db, ftsQuery, limit + 2)) {
       if (Number(hit.id) === Number(row.id)) continue;
       const memory = dbm.getMemory(db, hit.id);
@@ -2141,11 +2141,11 @@ function similarMemoriesFor(db, row, limit = 3) {
  * @param {Record<string, any>} row - 原记忆行
  * @returns {{content:string, importance:number, atom_type:string, truncated:boolean}}
  */
-function validateResummarizeResult(value, row) {
+function validateResummarizeResult(value: any, row: any) {
   const payload = Array.isArray(value) ? value[0] : value;
   let content = '';
-  let rawImportance;
-  let rawAtomType;
+  let rawImportance: any;
+  let rawAtomType: any;
   if (typeof payload === 'string') {
     // 模型偶尔直接返回正文（不带 JSON 外壳）：接受，但不解析其它字段
     content = payload.trim();
@@ -2214,10 +2214,10 @@ async function resummarizeMemory({
     payload: { memoryId: Number.isFinite(id) ? id : null },
     logger: log,
   });
-  const fail = (message, step = 'llm_call') => {
+  const fail = (message: any, step: any = 'llm_call') => {
     try {
       updateOp(db, opId, { status: 'failed', step, error: message, payload: { memoryId: id } });
-    } catch (e) {
+    } catch (e: any) {
       log.error(`[resummarize] 写 write_ops 失败: ${e.message}`);
     }
     log.warn(`[resummarize] 记忆 ${id} 重写失败: ${message}`);
@@ -2235,7 +2235,7 @@ async function resummarizeMemory({
     overrides: cfg.promptOverrides || {},
   });
 
-  let value;
+  let value: any;
   try {
     value = await callLlmJson({
       llm: llmClient,
@@ -2247,14 +2247,14 @@ async function resummarizeMemory({
       logger: log,
       retries: 1,
     });
-  } catch (e) {
+  } catch (e: any) {
     return fail(String(e?.message || e || 'LLM 调用失败'));
   }
 
-  let result;
+  let result: any;
   try {
     result = validateResummarizeResult(value, row);
-  } catch (e) {
+  } catch (e: any) {
     return fail(String(e?.message || e), 'validate');
   }
 
@@ -2268,7 +2268,7 @@ async function resummarizeMemory({
   if (!changed) {
     try {
       updateOp(db, opId, { status: 'done', step: 'noop', payload: { memoryId: id, changed: false } });
-    } catch (e) {
+    } catch (e: any) {
       log.error(`[resummarize] 写 write_ops 失败: ${e.message}`);
     }
     return {
@@ -2284,7 +2284,7 @@ async function resummarizeMemory({
 
   const ttl = computeTtl(result.atom_type, result.importance);
   const previousMeta = row.meta && typeof row.meta === 'object' ? row.meta : {};
-  const meta = {
+  const meta: any = {
     ...previousMeta,
     resummarized_at: dbm.nowSec(),
     resummarize_count: Number(previousMeta.resummarize_count || 0) + 1,
@@ -2311,7 +2311,7 @@ async function resummarizeMemory({
     // （接口如此）；这里补一条列更新，保证列与正文/FTS 一致（consolidate 的词面相似度会读它）。
     db.prepare('UPDATE memories SET content_tokens = ? WHERE id = ?')
       .run(tokenizeForIndex(result.content), id);
-  } catch (e) {
+  } catch (e: any) {
     return fail(`记忆更新失败: ${e.message}`, 'write');
   }
 
@@ -2339,7 +2339,7 @@ async function resummarizeMemory({
       importance: result.importance,
       atomType: result.atom_type,
     });
-  } catch (e) {
+  } catch (e: any) {
     log.warn(`[resummarize] 记忆 ${id} 图谱重建失败: ${e.message}`);
   }
 
@@ -2349,7 +2349,7 @@ async function resummarizeMemory({
       step: 'committed',
       payload: { memoryId: id, changed: true, embedded, atom_type: result.atom_type },
     });
-  } catch (e) {
+  } catch (e: any) {
     log.error(`[resummarize] 写 write_ops 失败: ${e.message}`);
   }
 

@@ -3,10 +3,10 @@
    供 graph-renderer.js / graph-interaction.js / graph-2d.js 共用，
    挂载到全局 GraphShared。
    ================================================================ */
-(function(global) {
+(function(global: any) {
   "use strict";
 
-  var CFG = {
+  var CFG: any = {
     NODE_RADIUS_MIN: 4,
     NODE_RADIUS_MAX: 10,
     NODE_RADIUS_BASE: 4,
@@ -52,46 +52,46 @@
     PROGRESSIVE_LAYOUT_THRESHOLD: 60,
   };
 
-  var TYPE_COLORS = {
+  var TYPE_COLORS: any = {
     topic: "#78a94b", person: "#2a9e96", fact: "#c58c2a",
     summary: "#df6d62", other: "#74868a",
   };
 
-  function isDark() {
+  function isDark(this: any) {
     return (document.documentElement.getAttribute("data-theme") || "light") === "dark";
   }
 
-  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
-  function lerp(a, b, t) { return a + (b - a) * t; }
+  function clamp(this: any, v: any, lo: any, hi: any) { return Math.min(hi, Math.max(lo, v)); }
+  function lerp(this: any, a: any, b: any, t: any) { return a + (b - a) * t; }
 
-  function performanceTier(nodeCount, edgeCount) {
+  function performanceTier(this: any, nodeCount: any, edgeCount: any) {
     if (nodeCount >= CFG.MASSIVE_NODE_THRESHOLD || edgeCount >= CFG.MASSIVE_EDGE_THRESHOLD) return 2;
     if (nodeCount >= CFG.LARGE_NODE_THRESHOLD || edgeCount >= CFG.LARGE_EDGE_THRESHOLD) return 1;
     return 0;
   }
 
-  function themeColor(name, fallback) {
+  function themeColor(this: any, name: any, fallback: any) {
     var value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
     return value || fallback;
   }
 
-  function hexToRgba(h, alpha) {
+  function hexToRgba(this: any, h: any, alpha: any) {
     var v = String(h || "#000").replace("#", "").trim();
-    v = v.length === 3 ? v.split("").map(function(c) { return c + c; }).join("") : v.padEnd(6, "0").slice(0, 6);
+    v = v.length === 3 ? v.split("").map(function(c: any) { return c + c; }).join("") : v.padEnd(6, "0").slice(0, 6);
     var r = parseInt(v.slice(0, 2), 16), g = parseInt(v.slice(2, 4), 16), b = parseInt(v.slice(4, 6), 16);
     return "rgba(" + r + "," + g + "," + b + "," + clamp(alpha, 0, 1) + ")";
   }
 
-  function getPos(e, el) {
+  function getPos(this: any, e: any, el: any) {
     var rect = el.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }
 
-  function easeInOutCubic(t) {
+  function easeInOutCubic(this: any, t: any) {
     return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
   }
 
-  function pointToSegmentDistance(px, py, x1, y1, x2, y2) {
+  function pointToSegmentDistance(this: any, px: any, py: any, x1: any, y1: any, x2: any, y2: any) {
     var dx = x2 - x1;
     var dy = y2 - y1;
     var len2 = dx * dx + dy * dy;

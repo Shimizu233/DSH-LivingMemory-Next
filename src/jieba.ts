@@ -5,8 +5,8 @@
  * FTS5 没有中文分词器，所以索引/查询两侧都先过 jieba，把词用空格拼起来再交给 unicode61。
  */
 
-let jieba = null;
-let jiebaError = null;
+let jieba: any = null;
+let jiebaError: any = null;
 
 function getJieba() {
   if (jieba || jiebaError) return jieba;
@@ -18,7 +18,7 @@ function getJieba() {
     } else {
       jieba = new mod.Jieba();
     }
-  } catch (e) {
+  } catch (e: any) {
     jiebaError = e;
     jieba = null;
   }
@@ -40,16 +40,16 @@ const STOPWORDS = new Set(
     .filter(Boolean),
 );
 
-function isStopword(t) {
+function isStopword(t: any) {
   return STOPWORDS.has(t) || STOPWORDS.has(t.toLowerCase());
 }
 
 /** 索引侧：分词 + 去停用词 + 去纯标点，返回空格串。 */
-function tokenizeForIndex(text) {
+function tokenizeForIndex(text: any) {
   if (!text) return '';
   const j = getJieba();
   const raw = j ? j.cut(String(text), true) : String(text).split(/\s+/);
-  const out = [];
+  const out: any = [];
   for (const t0 of raw) {
     const t = String(t0).trim();
     if (!t) continue;
@@ -62,16 +62,16 @@ function tokenizeForIndex(text) {
 }
 
 /** 查询侧：返回词数组（供 FTS MATCH 表达式与图像谱种子复用）。 */
-function tokenizeQuery(text) {
+function tokenizeQuery(text: any) {
   const s = tokenizeForIndex(text);
   return s ? s.split(' ') : [];
 }
 
 /** 把词数组转成安全的 FTS5 MATCH 表达式（OR 连接，带前缀通配）。 */
-function toFtsQuery(tokens, { prefix = true } = {}) {
+function toFtsQuery(tokens: any, { prefix = true }: any = {}) {
   const esc = tokens
-    .filter((t) => t && /[\p{L}\p{N}]/u.test(t))
-    .map((t) => '"' + t.replace(/"/g, '""') + '"' + (prefix && t.length > 1 ? '*' : ''));
+    .filter((t: any) => t && /[\p{L}\p{N}]/u.test(t))
+    .map((t: any) => '"' + t.replace(/"/g, '""') + '"' + (prefix && t.length > 1 ? '*' : ''));
   if (!esc.length) return null;
   // FTS5 特殊字符已通过引号转义；用 OR 拉召回，排序交给 bm25 与 RRF
   return esc.join(' OR ');

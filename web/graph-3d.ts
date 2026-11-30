@@ -126,8 +126,8 @@ export default class Graph3D {
   /* ── 对外可见状态（其它模块会读）─────────────────────────── */
   colors: Record<string, string> = SPACE_COLORS;
   selection: Selection = null;
-  showAllRelations = false;
-  motionEnabled = true;
+  showAllRelations: any = false;
+  motionEnabled: any = true;
 
   /* ── 容器与回调 ─────────────────────────────────────────── */
   container?: HTMLElement;
@@ -157,27 +157,27 @@ export default class Graph3D {
 
   /* ── 运行时状态 ─────────────────────────────────────────── */
   graph?: PreparedGraph;
-  width = 1;
-  height = 1;
+  width: any = 1;
+  height: any = 1;
 
   /* ── 私有状态（下划线开头，但仍是公开字段以便诊断）────────── */
-  _active = true;
+  _active: any = true;
   _frame: number | null = null;
   _hoverFrame: number | null = null;
   _motionTimer: ReturnType<typeof setTimeout> | null = null;
   _lastMotionStamp: number | null = null;
   _gravity: MemoryGravity | null = null;
-  _relationCommunity = -1;
+  _relationCommunity: any = -1;
   _communityRanges: Uint32Array | null = null;
   _galaxyPhases: THREE.DataTexture | null = null;
-  _pulseClock = 0;
+  _pulseClock: any = 0;
   _viewOffset: ViewOffset = { x: 0, y: 0 };
   _flight: Flight | null = null;
-  _generation = 0;
+  _generation: any = 0;
   _listeners: ListenerEntry[] = [];
-  _pointers = new Set<number>();
-  _ready = false;
-  _hover = -1;
+  _pointers: any = new Set<number>();
+  _ready: any = false;
+  _hover: any = -1;
   _scratch: THREE.Vector3 = new THREE.Vector3();
 
   _resizeObserver?: ResizeObserver;
@@ -193,10 +193,10 @@ export default class Graph3D {
   _radius?: number;
   _overviewDistance?: number;
   _homePosition?: THREE.Vector3;
-  _layoutMs = 0;
+  _layoutMs: any = 0;
   _pointerStart?: { x: number; y: number };
-  _gestureMoved = false;
-  _bundleCount = 0;
+  _gestureMoved: any = false;
+  _bundleCount: any = 0;
 
   constructor() {
     this._schedule = this._schedule.bind(this);
@@ -277,13 +277,13 @@ export default class Graph3D {
     const dust = new Float32Array(dustCount * 3), dustColors = new Float32Array(dustCount * 3);
     const dustSizes = new Float32Array(dustCount), dustAlphas = new Float32Array(dustCount);
     /* 星色偏冷白/暖白混搭，星云偏蓝紫青 —— 与节点色板拉开，不抢主角。 */
-    const starPalette = [
+    const starPalette: any = [
       new THREE.Color("#dbe6ff"),
       new THREE.Color("#ffe9cc"),
       new THREE.Color("#a8c2ff"),
       new THREE.Color("#f5f7ff"),
     ];
-    const wispPalette = [
+    const wispPalette: any = [
       new THREE.Color("#2f58a8"),
       new THREE.Color("#1f6e8c"),
       new THREE.Color("#4f4696"),
@@ -339,18 +339,20 @@ export default class Graph3D {
   _bindPointerEvents(): void {
     /* 多指 / 连续按下时把列表清空，避免 OrbitControls 抢走 pointerup 后
        手势状态残留（否则下一次单击会被误判成拖拽）。 */
-    this._listen(this.canvas, "pointerdown", (event: PointerEvent) => {
+    this._listen(this.canvas, "pointerdown", (event) => {
+      const typedEvent = event as PointerEvent;
       if (!this._pointers.size) {
-        this._pointerStart = { x: event.clientX, y: event.clientY };
+        this._pointerStart = { x: typedEvent.clientX, y: typedEvent.clientY };
         this._gestureMoved = false;
       } else this._gestureMoved = true;
-      this._pointers.add(event.pointerId);
+      this._pointers.add(typedEvent.pointerId);
       this._clearHover();
     });
-    this._listen(this.canvas, "pointermove", (event: PointerEvent) => {
+    this._listen(this.canvas, "pointermove", (event) => {
+      const typedEvent = event as PointerEvent;
       if (this._pointers.size) {
         /* 按下后移动超过 4px 就算拖拽，抬起时不当点击。 */
-        if (this._pointerStart && Math.hypot(event.clientX - this._pointerStart.x, event.clientY - this._pointerStart.y) > 4) {
+        if (this._pointerStart && Math.hypot(typedEvent.clientX - this._pointerStart.x, typedEvent.clientY - this._pointerStart.y) > 4) {
           this._gestureMoved = true;
         }
         return;
@@ -359,7 +361,7 @@ export default class Graph3D {
       if (this._hoverFrame !== null) cancelAnimationFrame(this._hoverFrame);
       this._hoverFrame = requestAnimationFrame(() => {
         this._hoverFrame = null;
-        const index = this._hit(event.clientX, event.clientY);
+        const index = this._hit(typedEvent.clientX, typedEvent.clientY);
         if (index === this._hover) return;
         this._hover = index;
         this._syncGravityHold();
@@ -370,12 +372,13 @@ export default class Graph3D {
         this._schedule();
       });
     });
-    this._listen(this.canvas, "pointerup", (event: PointerEvent) => {
-      const click = this._pointers.size === 1 && !this._gestureMoved && event.button === 0;
-      this._pointers.delete(event.pointerId);
+    this._listen(this.canvas, "pointerup", (event) => {
+      const typedEvent = event as PointerEvent;
+      const click = this._pointers.size === 1 && !this._gestureMoved && typedEvent.button === 0;
+      this._pointers.delete(typedEvent.pointerId);
       if (!click || !this._ready) return;
       /* 触摸没有 hover，命中半径放大到 18px 才点得中。 */
-      const index = this._hit(event.clientX, event.clientY, event.pointerType === "touch" ? 18 : 8);
+      const index = this._hit(typedEvent.clientX, typedEvent.clientY, typedEvent.pointerType === "touch" ? 18 : 8);
       if (index >= 0) {
         const id = this.graph!.nodes[index].id;
         this.selectNode(id);
@@ -385,13 +388,15 @@ export default class Graph3D {
         this.callbacks.onBackgroundClick?.();
       }
     });
-    this._listen(this.canvas, "pointercancel", (event: PointerEvent) => {
-      this._pointers.delete(event.pointerId);
+    this._listen(this.canvas, "pointercancel", (event) => {
+      const typedEvent = event as PointerEvent;
+      this._pointers.delete(typedEvent.pointerId);
       this._gestureMoved = true;
     });
     this._listen(this.canvas, "pointerleave", () => this._clearHover());
-    this._listen(this.canvas, "keydown", (event: KeyboardEvent) => {
-      if (event.key === "Escape") { this.clearSelection(); this.callbacks.onBackgroundClick?.(); }
+    this._listen(this.canvas, "keydown", (event) => {
+      const typedEvent = event as KeyboardEvent;
+      if (typedEvent.key === "Escape") { this.clearSelection(); this.callbacks.onBackgroundClick?.(); }
     });
   }
 
@@ -445,7 +450,7 @@ export default class Graph3D {
     }
     this.worker!.postMessage({
       generation: this._generation,
-      nodes: this.graph.nodes.map(({ id, type, size, weight, community, atomType }) => ({ id, type, size, weight, community, atomType })),
+      nodes: this.graph.nodes.map(({ id, type, size, weight, community, atomType }: any) => ({ id, type, size, weight, community, atomType })),
       links: this.graph.links,
       adjacency: this.graph.adjacency,
     });
@@ -466,7 +471,7 @@ export default class Graph3D {
 
     /* hub 排到标签候选的最前面（它们是用户第一眼该看到的）。 */
     const hubs = new Set<number>(data.hubs);
-    this.graph!.labelOrder = [...hubs, ...this.graph!.labelOrder.filter(index => !hubs.has(index))];
+    this.graph!.labelOrder = [...hubs, ...this.graph!.labelOrder.filter((index: any) => !hubs.has(index))];
     const star = this.points.geometry.attributes.aStar;
     for (const hub of data.hubs) (star.array as Float32Array)[hub] = 1;
     star.needsUpdate = true;
@@ -568,7 +573,7 @@ export default class Graph3D {
 
     /* 关系线：索引决定绘制顺序（概览段在前），drawRange 切“概览 / 全部”。 */
     const lineIndices = new Uint32Array(this.graph!.links.length * 2);
-    this.graph!.links.forEach((link, i) => {
+    this.graph!.links.forEach((link: any, i: any) => {
       lineIndices[i * 2] = link.source; lineIndices[i * 2 + 1] = link.target;
     });
     const edgeGeom = new THREE.BufferGeometry().setAttribute("position", this.positions);
@@ -892,7 +897,7 @@ export default class Graph3D {
     /* 取第 70 百分位距离当“视野半径”：忽略离群点，也不至于凑太近。 */
     const lengths: number[] = [];
     for (const index of this._highlightNodes) lengths.push(this._scratch.fromBufferAttribute(this.positions, index).distanceTo(target));
-    lengths.sort((a, b) => a - b);
+    lengths.sort((a: any, b: any) => a - b);
     const radius = lengths[Math.floor(lengths.length * 0.7)] || this._radius! * 0.1;
     const distance = Math.max(65, Math.min(this._overviewDistance! * 0.48,
       radius / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 1.25));
@@ -960,7 +965,7 @@ export default class Graph3D {
     if (this.selection?.type === "node") links = this.graph.adjacency[this.graph.nodeIndex.get(this.selection.id) as number] || [];
     else if (this.selection?.type === "memory") links = [...(this.graph.memoryLinks.get(this.selection.id) || [])];
     else if (this._hover >= 0) links = this.graph.adjacency[this._hover] || [];
-    links = links.slice().sort((a, b) => this.graph!.links[b].weight - this.graph!.links[a].weight || a - b);
+    links = links.slice().sort((a: any, b: any) => this.graph!.links[b].weight - this.graph!.links[a].weight || a - b);
     /* 概览态上限 64 条：再多就成了毛线球。 */
     if (!this.showAllRelations) links = links.slice(0, 64);
     const lineIndices: number[] = [];
@@ -1075,7 +1080,7 @@ export default class Graph3D {
     const focusSet = new Set<number>(this._focusNodeIndices || []);
     /* 概览态：给每个 hub 一个名字；进入某颗星系时，改成该社区里最该看的十几个。 */
     const overview = this._relationCommunity < 0 ? [...hubSet].slice(0, 16)
-      : this.graph.labelOrder.filter(index => this._gravity && this._gravity.communityIds[index] === this._relationCommunity).slice(0, 12);
+      : this.graph.labelOrder.filter((index: any) => this._gravity && this._gravity.communityIds[index] === this._relationCommunity).slice(0, 12);
     const candidates = new Set<number>([this._hover, ...focusSet, ...(this.selection ? this._highlightNodes : overview)]);
 
     for (const index of candidates) {
@@ -1103,7 +1108,7 @@ export default class Graph3D {
    * 着色器里的 gl_PointSize 是动态的，Raycaster 的阈值很难对得上；
    * 同距离时取更靠前的（point.z 更小）那个。
    */
-  _hit(clientX: number, clientY: number, radius = 8): number {
+  _hit(clientX: number, clientY: number, radius: any = 8): number {
     if (!this._ready || !this.graph || !this.graph.nodes.length) return -1;
     this.camera.updateMatrixWorld();
     const rect = this.canvas.getBoundingClientRect();
@@ -1194,7 +1199,7 @@ export default class Graph3D {
       const width = Math.min(150, (element.textContent || "").length * 11);
       const box: Box = { x: x - width / 2, y, width, height: 20 };
       const hidden = point.z < -1 || point.z > 1 || x < 0 || x > this.width || y < 0 || y > this.height ||
-        boxes.some(other => box.x < other.x + other.width && box.x + width > other.x && box.y < other.y + other.height && box.y + 20 > other.y);
+        boxes.some((other: any) => box.x < other.x + other.width && box.x + width > other.x && box.y < other.y + other.height && box.y + 20 > other.y);
       element.hidden = hidden;
       if (!hidden) {
         boxes.push(box);
@@ -1257,7 +1262,7 @@ export default class Graph3D {
       const mesh = object as THREE.Points & { geometry?: THREE.BufferGeometry; material?: THREE.Material | THREE.Material[] };
       mesh.geometry?.dispose();
       const material = mesh.material;
-      if (Array.isArray(material)) material.forEach(item => item.dispose());
+      if (Array.isArray(material)) material.forEach((item: any) => item.dispose());
       else material?.dispose();
     }
     this.graphGroup.clear();

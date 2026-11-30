@@ -50,10 +50,10 @@ export class RecallPage {
    * 初始化召回页面事件监听
    */
   initEventListeners(): void {
-    const queryInput = document.getElementById("recall-query");
-    const searchBtn = document.getElementById("recall-search-btn");
-    const kSlider = document.getElementById("recall-k") as HTMLInputElement | null;
-    const kValue = document.getElementById("recall-k-value");
+    const queryInput: any = document.getElementById("recall-query")!;
+    const searchBtn: any = document.getElementById("recall-search-btn")!;
+    const kSlider = document.getElementById("recall-k")! as HTMLInputElement | null;
+    const kValue: any = document.getElementById("recall-k-value")!;
 
     // k 值滑块
     if (kSlider && kValue) {
@@ -69,7 +69,7 @@ export class RecallPage {
 
     // 回车搜索（Ctrl+Enter 或 Cmd+Enter）
     if (queryInput) {
-      queryInput.addEventListener("keydown", (e) => {
+      queryInput.addEventListener("keydown", (e: any) => {
         if (e.key === "Enter" && !e.isComposing && (e.metaKey || e.ctrlKey)) {
           e.preventDefault();
           this.runRecall();
@@ -82,22 +82,22 @@ export class RecallPage {
    * 执行召回测试
    */
   async runRecall(): Promise<void> {
-    const searchBtn = document.getElementById("recall-search-btn") as HTMLButtonElement | null;
+    const searchBtn = document.getElementById("recall-search-btn")! as HTMLButtonElement | null;
     // 回车触发不经过按钮 disabled 守卫，需显式防并发（慢响应覆盖新结果）
     if (searchBtn && searchBtn.disabled) return;
-    const query = (document.getElementById("recall-query") as HTMLInputElement).value.trim();
-    const k = parseInt((document.getElementById("recall-k") as HTMLInputElement).value) || 5;
-    const sessionId = (document.getElementById("recall-session") as HTMLInputElement).value.trim();
+    const query = (document.getElementById("recall-query")! as HTMLInputElement).value.trim();
+    const k = parseInt((document.getElementById("recall-k")! as HTMLInputElement).value) || 5;
+    const sessionId = (document.getElementById("recall-session")! as HTMLInputElement).value.trim();
 
     if (!query) {
       this.showToast(window.t("recall.enterQuery"), true);
-      document.getElementById("recall-query").focus();
+      document.getElementById("recall-query")!.focus();
       return;
     }
 
     if (searchBtn) searchBtn.disabled = true;
-    const feedback = document.getElementById("recall-feedback");
-    const results = document.getElementById("recall-results");
+    const feedback: any = document.getElementById("recall-feedback")!;
+    const results: any = document.getElementById("recall-results")!;
     if (feedback) {
       feedback.hidden = false;
       feedback.classList.remove("is-error");
@@ -106,10 +106,10 @@ export class RecallPage {
     results?.setAttribute("aria-busy", "true");
     if (results) results.replaceChildren();
     this.state._recallCache = null;
-    document.getElementById("recall-stats")?.classList.add("hidden");
-    (document.getElementById("recall-query") as HTMLInputElement).readOnly = true;
-    (document.getElementById("recall-k") as HTMLInputElement).disabled = true;
-    (document.getElementById("recall-session") as HTMLInputElement).disabled = true;
+    document.getElementById("recall-stats")!?.classList.add("hidden");
+    (document.getElementById("recall-query")! as HTMLInputElement).readOnly = true;
+    (document.getElementById("recall-k")! as HTMLInputElement).disabled = true;
+    (document.getElementById("recall-session")! as HTMLInputElement).disabled = true;
 
     const startTime = Date.now();
 
@@ -131,9 +131,9 @@ export class RecallPage {
     } finally {
       if (searchBtn) searchBtn.disabled = false;
       results?.setAttribute("aria-busy", "false");
-      (document.getElementById("recall-query") as HTMLInputElement).readOnly = false;
-      (document.getElementById("recall-k") as HTMLInputElement).disabled = false;
-      (document.getElementById("recall-session") as HTMLInputElement).disabled = false;
+      (document.getElementById("recall-query")! as HTMLInputElement).readOnly = false;
+      (document.getElementById("recall-k")! as HTMLInputElement).disabled = false;
+      (document.getElementById("recall-session")! as HTMLInputElement).disabled = false;
     }
   }
 
@@ -148,10 +148,10 @@ export class RecallPage {
     const count = memories.length;
 
     // 更新统计信息
-    const statsEl = document.getElementById("recall-stats");
-    const countText = document.getElementById("recall-count-text");
-    const timeText = document.getElementById("recall-time-text");
-    const contextText = document.getElementById("recall-context-text");
+    const statsEl: any = document.getElementById("recall-stats")!;
+    const countText: any = document.getElementById("recall-count-text")!;
+    const timeText: any = document.getElementById("recall-time-text")!;
+    const contextText: any = document.getElementById("recall-context-text")!;
 
     if (statsEl) statsEl.classList.remove("hidden");
     if (countText) countText.textContent = window.t("recall.resultsCount", count);
@@ -161,14 +161,14 @@ export class RecallPage {
     }
     // 回显卡片的检索范围：输入框可能已被改写，结果归属只能由响应确认
     if (contextText) {
-      const scope = ["k=" + (data.k ?? "-")];
+      const scope: any = ["k=" + (data.k ?? "-")];
       if (data.session_id_filter) {
         scope.push(window.t("detail.sessionId") + " " + data.session_id_filter);
       }
       contextText.textContent = scope.join(" · ");
     }
 
-    const resultsEl = document.getElementById("recall-results");
+    const resultsEl: any = document.getElementById("recall-results")!;
     if (!resultsEl) return;
 
     if (count === 0) {
@@ -178,7 +178,7 @@ export class RecallPage {
 
     let html = '<div class="recall-results-list">';
 
-    memories.forEach((mem, idx) => {
+    memories.forEach((mem: any, idx: any) => {
       // 后端返回 memory_id 和 content
       const memoryId = mem.memory_id || mem.id;
       const content = mem.content || mem.text || mem.summary || "";
@@ -197,7 +197,7 @@ export class RecallPage {
         ["graph.scoreDocVec", "document_vector_score"],
         ["graph.scoreGraphKW", "graph_keyword_score"],
         ["graph.scoreGraphVec", "graph_vector_score"],
-      ] as [string, string][]).forEach(([labelKey, field]) => {
+      ] as [string, string][]).forEach(([labelKey, field]: any) => {
         const value = Number(breakdown[field] || 0);
         if (value > 0) {
           routes.push('<span class="recall-route-chip"><span>' + esc(window.t(labelKey)) + '</span><b>' + value.toFixed(3) + '</b></span>');
@@ -229,8 +229,8 @@ export class RecallPage {
     resultsEl.innerHTML = html;
 
     // 绑定点击事件
-    resultsEl.querySelectorAll(".recall-result-item").forEach(item => {
-      item.addEventListener("keydown", (event) => {
+    resultsEl.querySelectorAll(".recall-result-item").forEach((item: any) => {
+      item.addEventListener("keydown", (event: any) => {
         if ((event as KeyboardEvent).key === "Enter" || (event as KeyboardEvent).key === " ") {
           event.preventDefault();
           (item as HTMLElement).click();
@@ -238,7 +238,7 @@ export class RecallPage {
       });
       item.addEventListener("click", () => {
         const memoryId = (item as HTMLElement).dataset.memoryId;
-        const memory = memories.find(m => String(m.memory_id || m.id) === memoryId);
+        const memory = memories.find((m: any) => String(m.memory_id || m.id) === memoryId);
         if (memory) {
           this.peek.renderMemory({
             memory_id: memory.memory_id || memory.id,
@@ -262,7 +262,7 @@ export class RecallPage {
    * @param message - 提示消息
    * @param isError - 是否为错误
    */
-  showToast(message: string, isError = false): void {
+  showToast(message: string, isError: any = false): void {
     if (window.lmShowToast) {
       window.lmShowToast(message, isError);
     }

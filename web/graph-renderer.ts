@@ -19,7 +19,7 @@
   /* ═══════════════════════════════════════════════════════════════
      Renderer — Canvas 2D drawing
      ═══════════════════════════════════════════════════════════════ */
-  function Renderer(canvas) {
+  function Renderer(this: any, canvas: any) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
     this.viewport = { ox: 0, oy: 0, scale: 1 };
@@ -46,7 +46,7 @@
     this._bgCacheKey = null;
   }
 
-  Renderer.prototype.configureData = function(nodes, edges) {
+  Renderer.prototype.configureData = function(nodes: any, edges: any) {
     var self = this;
     this.performanceTier = performanceTier(nodes.length, edges.length);
     this._adjacency = {};
@@ -59,11 +59,11 @@
     this._communityCache = null;
     // 粒子相位按边 id 累积，换图后旧 id 永不复用，需随数据一并重置
     this._particleOffsets = {};
-    nodes.forEach(function(node) {
+    nodes.forEach(function(node: any) {
       self._adjacency[node.id] = [];
       self._nodeEdges[node.id] = [];
     });
-    edges.forEach(function(edge) {
+    edges.forEach(function(edge: any) {
       if (self._adjacency[edge.source]) self._adjacency[edge.source].push(edge.target);
       if (self._adjacency[edge.target]) self._adjacency[edge.target].push(edge.source);
       if (self._nodeEdges[edge.source]) self._nodeEdges[edge.source].push(edge);
@@ -74,22 +74,22 @@
     return this.performanceTier;
   };
 
-  Renderer.prototype.prepareGraph = function(nodes, edges, layout) {
+  Renderer.prototype.prepareGraph = function(nodes: any, edges: any, layout: any) {
     if (this.performanceTier === 0 || !layout) {
       this._structuralEdges = edges;
       this._communityBundles = [];
       return;
     }
 
-    var ranked = edges.slice().sort(function(a, b) {
+    var ranked = edges.slice().sort(function(a: any, b: any) {
       return Number(b.weight || 0) - Number(a.weight || 0) ||
         Number(b.confidence || 0) - Number(a.confidence || 0) ||
         String(a.id).localeCompare(String(b.id));
     });
-    var nodeBudget = {};
-    var selected = [];
+    var nodeBudget: any = {};
+    var selected: any = [];
     var bundles: Record<string, any> = {};
-    ranked.forEach(function(edge) {
+    ranked.forEach(function(edge: any) {
       var sourceCommunity = layout.communities[edge.source];
       var targetCommunity = layout.communities[edge.target];
       if (sourceCommunity !== targetCommunity) {
@@ -119,7 +119,7 @@
     });
 
     var communityStats: Record<string, any> = {};
-    nodes.forEach(function(node) {
+    nodes.forEach(function(node: any) {
       var community = layout.communities[node.id] == null ? 0 : layout.communities[node.id];
       var target = layout.getTarget(node.id);
       if (!communityStats[community]) communityStats[community] = { x: 0, y: 0, count: 0 };
@@ -127,18 +127,18 @@
       communityStats[community].y += target.ty;
       communityStats[community].count += 1;
     });
-    Object.keys(communityStats).forEach(function(key) {
+    Object.keys(communityStats).forEach(function(key: any) {
       var stats = communityStats[key];
       stats.x /= Math.max(stats.count, 1);
       stats.y /= Math.max(stats.count, 1);
     });
 
     this._structuralEdges = selected;
-    this._communityBundles = Object.values(bundles).map(function(bundle) {
+    this._communityBundles = Object.values(bundles).map(function(bundle: any) {
       bundle.source = communityStats[bundle.sourceCommunity] || { x: 0, y: 0 };
       bundle.target = communityStats[bundle.targetCommunity] || { x: 0, y: 0 };
       return bundle;
-    }).sort(function(a, b) { return b.count - a.count; });
+    }).sort(function(a: any, b: any) { return b.count - a.count; });
   };
 
   Renderer.prototype.resize = function() {
@@ -159,7 +159,7 @@
     this.ctx.clearRect(0, 0, this.width, this.height);
   };
 
-  Renderer.prototype._rebuildBackgroundCache = function(dark, step) {
+  Renderer.prototype._rebuildBackgroundCache = function(dark: any, step: any) {
     var w = Math.ceil(this.width + step);
     var h = Math.ceil(this.height + step);
     if (!this._bgCanvas) this._bgCanvas = document.createElement("canvas");
@@ -195,7 +195,7 @@
     }
   };
 
-  Renderer.prototype.drawBackground = function(dark, animateDecorations) {
+  Renderer.prototype.drawBackground = function(dark: any, animateDecorations: any) {
     var ctx = this.ctx;
     var step = clamp(30 * this.viewport.scale, 22, 42);
     var ox = ((this.viewport.ox * this.viewport.scale) % step + step) % step;
@@ -223,21 +223,21 @@
     }
   };
 
-  Renderer.prototype.worldToScreen = function(wx, wy) {
+  Renderer.prototype.worldToScreen = function(wx: any, wy: any) {
     return {
       x: (wx + this.viewport.ox) * this.viewport.scale + this.width / 2,
       y: (wy + this.viewport.oy) * this.viewport.scale + this.height / 2,
     };
   };
 
-  Renderer.prototype.screenToWorld = function(sx, sy) {
+  Renderer.prototype.screenToWorld = function(sx: any, sy: any) {
     return {
       x: (sx - this.width / 2) / this.viewport.scale - this.viewport.ox,
       y: (sy - this.height / 2) / this.viewport.scale - this.viewport.oy,
     };
   };
 
-  Renderer.prototype.nodeWorldRadius = function(nodeData, isCenter) {
+  Renderer.prototype.nodeWorldRadius = function(nodeData: any, isCenter: any) {
     var w = clamp(Number(nodeData.weight || 0), 0, 20);
     var mr = clamp(Number(nodeData.memory_count || 0), 0, 15);
     var r = CFG.NODE_RADIUS_BASE + Math.sqrt(w) * 0.75 + Math.sqrt(mr) * 0.4;
@@ -248,11 +248,11 @@
     return clamp(r, CFG.NODE_RADIUS_MIN, isCenter ? CFG.CENTER_MAX_RADIUS : CFG.NODE_RADIUS_MAX);
   };
 
-  Renderer.prototype.nodeScreenRadius = function(nodeData, isCenter) {
+  Renderer.prototype.nodeScreenRadius = function(nodeData: any, isCenter: any) {
     return this.nodeWorldRadius(nodeData, isCenter) * this.viewport.scale;
   };
 
-  Renderer.prototype.render = function(nodes, edges, nodeMap, selection, hoverId, layout, animProgress, hoverType) {
+  Renderer.prototype.render = function(nodes: any, edges: any, nodeMap: any, selection: any, hoverId: any, layout: any, animProgress: any, hoverType: any) {
     var ctx = this.ctx;
     var scale = this.viewport.scale;
     var dark = isDark();
@@ -262,16 +262,16 @@
     /* Build highlight sets */
     var highlightNodes = new Set();
     var highlightEdges = new Set();
-    var focusEdges = null;
+    var focusEdges: any = null;
 
     if (selNodeId !== null) {
       highlightNodes.add(selNodeId);
-      (this._adjacency[selNodeId] || []).forEach(function(nid) { highlightNodes.add(nid); });
+      (this._adjacency[selNodeId] || []).forEach(function(nid: any) { highlightNodes.add(nid); });
       focusEdges = this._nodeEdges[selNodeId] || [];
     }
     if (selMemId !== null) {
       focusEdges = this._memoryEdges[selMemId] || [];
-      focusEdges.forEach(function(edge) {
+      focusEdges.forEach(function(edge: any) {
         highlightNodes.add(edge.source);
         highlightNodes.add(edge.target);
         highlightEdges.add(edge.id);
@@ -286,7 +286,7 @@
 
     /* Compute animated positions */
     var ap = animProgress == null ? 1 : animProgress;
-    var screenPositions = {};
+    var screenPositions: any = {};
     for (var ni = 0; ni < nodes.length; ni++) {
       var node = nodes[ni];
       screenPositions[node.id] = this.worldToScreen(
@@ -335,7 +335,7 @@
       var isMemHl = highlightEdges.has(edge.id);
       var isMuted = hasFocus && !isActive && !isMemHl;
 
-      var de = {
+      var de: any = {
         id: edge.id, sx: ssp.x, sy: ssp.y, tx: tsp.x, ty: tsp.y,
         cx: controlX, cy: controlY,
         sourceId: edge.source, targetId: edge.target,
@@ -373,8 +373,8 @@
     this._drawnNodes = [];
     this._nodeHitGrid = {};
     var denseMode = this.performanceTier > 0 && scale < 0.52;
-    var denseBuckets = {};
-    var detailedNodes = [];
+    var denseBuckets: any = {};
+    var detailedNodes: any = [];
     ctx.save();
     for (var i = 0; i < nodes.length; i++) {
       var nd = nodes[i];
@@ -392,7 +392,7 @@
       var isMuted = hasNodeFocus && !isHl && !isSel;
       var sr = this.nodeScreenRadius(nd, isCenter);
 
-      var drawInfo = {
+      var drawInfo: any = {
         id: nd.id, sx: sp.x, sy: sp.y, sr: sr,
         isSelected: isSel, isHighlighted: isHl, isMuted: isMuted,
         isHovered: hoverType !== "edge" && nd.id === hoverId, isCenter: isCenter, hasFocus: hasNodeFocus,
@@ -413,7 +413,7 @@
       }
     }
     this._drawDenseNodeBuckets(ctx, denseBuckets, dark);
-    var labelNodes = [];
+    var labelNodes: any = [];
     for (var d = 0; d < detailedNodes.length; d++) {
       var detailNode = detailedNodes[d];
       if (detailNode.isMuted && !detailNode.isHovered) {
@@ -435,7 +435,7 @@
     }
     // Reserve labels in a stable priority order, then paint above every node.
     // Interaction labels must claim their space before ordinary labels do.
-    labelNodes.sort(function(a, b) {
+    labelNodes.sort(function(a: any, b: any) {
       var aPriority = (a.isHovered ? 4 : 0) + (a.isSelected ? 2 : 0) + (a.isCenter ? 1 : 0);
       var bPriority = (b.isHovered ? 4 : 0) + (b.isSelected ? 2 : 0) + (b.isCenter ? 1 : 0);
       return bPriority - aPriority || b.labelScore - a.labelScore || a.id - b.id;
@@ -447,7 +447,7 @@
     this._rebuildNodeHitGrid();
   };
 
-  Renderer.prototype._drawCommunities = function(nodes, layout, animProgress, dark) {
+  Renderer.prototype._drawCommunities = function(nodes: any, layout: any, animProgress: any, dark: any) {
     if (!layout || !nodes.length) return;
     var viewportKey = this.viewport.scale.toFixed(3) + "|" +
       this.viewport.ox.toFixed(2) + "|" + this.viewport.oy.toFixed(2);
@@ -458,7 +458,7 @@
       return;
     }
 
-    var groups = {};
+    var groups: any = {};
     for (var i = 0; i < nodes.length; i++) {
       var nd = nodes[i];
       var community = nd.community == null ? 0 : nd.community;
@@ -474,14 +474,14 @@
        C/xx 编号没有图例解释，连同计数一起去掉。 */
     var color = themeColor("--border-normal", "#adc3b9");
     var ctx = this.ctx;
-    var cacheEntries = idle ? [] : null;
+    var cacheEntries: any[] | null = idle ? [] : null;
     ctx.save();
     ctx.setLineDash([5, 8]);
-    keys.forEach(function(key) {
+    keys.forEach(function(key: any) {
       var points = groups[key];
       if (points.length < 2) return;
       var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      points.forEach(function(point) {
+      points.forEach(function(point: any) {
         minX = Math.min(minX, point.x); maxX = Math.max(maxX, point.x);
         minY = Math.min(minY, point.y); maxY = Math.max(maxY, point.y);
       });
@@ -508,7 +508,7 @@
   };
 
   /* 空闲时按缓存绘制社区椭圆，避免每帧重算全节点包围盒。 */
-  Renderer.prototype._drawCommunityCache = function(dark) {
+  Renderer.prototype._drawCommunityCache = function(dark: any) {
     var ctx = this.ctx;
     ctx.save();
     ctx.setLineDash([5, 8]);
@@ -525,7 +525,7 @@
     ctx.restore();
   };
 
-  Renderer.prototype._drawCommunityBundles = function(dark, muted) {
+  Renderer.prototype._drawCommunityBundles = function(dark: any, muted: any) {
     if (!this._communityBundles.length) return;
     var ctx = this.ctx;
     ctx.save();
@@ -563,8 +563,8 @@
     ctx.restore();
   };
 
-  Renderer.prototype._drawDenseNodeBuckets = function(ctx, buckets, dark) {
-    Object.keys(buckets).forEach(function(key) {
+  Renderer.prototype._drawDenseNodeBuckets = function(ctx: any, buckets: any, dark: any) {
+    Object.keys(buckets).forEach(function(key: any) {
       var items = buckets[key];
       if (!items.length) return;
       ctx.beginPath();
@@ -583,7 +583,7 @@
 
   Renderer.prototype._rebuildNodeHitGrid = function() {
     var cellSize = 26;
-    var grid = {};
+    var grid: any = {};
     for (var i = 0; i < this._drawnNodes.length; i++) {
       var node = this._drawnNodes[i];
       var key = Math.floor(node.sx / cellSize) + ":" + Math.floor(node.sy / cellSize);
@@ -594,7 +594,7 @@
   };
 
   /* Draw a single edge as a straight link */
-  Renderer.prototype._drawEdge = function(ctx, de, dark) {
+  Renderer.prototype._drawEdge = function(ctx: any, de: any, dark: any) {
     var opacity = de.isHighlighted ? CFG.EDGE_OPACITY_HIGHLIGHT
       : de.hasFocus && de.isActive ? CFG.EDGE_OPACITY_ACTIVE : CFG.EDGE_OPACITY_DEFAULT;
     var width = de.isHighlighted ? CFG.EDGE_WIDTH_HIGHLIGHT
@@ -619,7 +619,7 @@
     ctx.stroke();
   };
 
-  Renderer.prototype._drawParticles = function(ctx, de, now, dark) {
+  Renderer.prototype._drawParticles = function(ctx: any, de: any, now: any, dark: any) {
     if (!de.isActive && !de.isHighlighted) return;
     var count = de.isHighlighted ? CFG.PARTICLE_COUNT_HIGHLIGHT
       : de.isActive ? CFG.PARTICLE_COUNT_ACTIVE : CFG.PARTICLE_COUNT_DEFAULT;
@@ -641,7 +641,7 @@
   };
 
   /* Draw a single circular node */
-  Renderer.prototype._drawNode = function(ctx, dn, scale, dark) {
+  Renderer.prototype._drawNode = function(ctx: any, dn: any, scale: any, dark: any) {
     var x = dn.sx, y = dn.sy, r = Math.max(1.4, dn.sr);
 
     ctx.save();
@@ -673,7 +673,7 @@
     ctx.restore();
   };
 
-  Renderer.prototype._drawNodeLabel = function(ctx, dn, scale, dark) {
+  Renderer.prototype._drawNodeLabel = function(ctx: any, dn: any, scale: any, dark: any) {
     var x = dn.sx, y = dn.sy, r = Math.max(1.4, dn.sr);
     // Bounded, integer screen fonts let zoom create room between labels, and
     // ensure cached widths always match the font actually drawn.
@@ -705,7 +705,7 @@
       boxWidth = Math.max(boxWidth, ctx.measureText(meta).width);
       ctx.restore();
     }
-    var box = {
+    var box: any = {
       x1: labelX - 4,
       y1: y - labelHeight / 2 - 2,
       x2: labelX + boxWidth + 4,
@@ -730,12 +730,12 @@
     ctx.restore();
   };
 
-  Renderer.prototype._labelInView = function(box) {
+  Renderer.prototype._labelInView = function(box: any) {
     return box.x2 >= 0 && box.x1 <= this.width && box.y2 >= 0 && box.y1 <= this.height;
   };
 
   /* 标签碰撞检测：把已画标签按屏幕网格分桶，只检查重叠格子，O(L) 而非 O(L²)。 */
-  Renderer.prototype._insertLabelGrid = function(box) {
+  Renderer.prototype._insertLabelGrid = function(box: any) {
     var cellSize = 120;
     var x1 = Math.floor(box.x1 / cellSize), x2 = Math.floor(box.x2 / cellSize);
     var y1 = Math.floor(box.y1 / cellSize), y2 = Math.floor(box.y2 / cellSize);
@@ -748,7 +748,7 @@
     }
   };
 
-  Renderer.prototype._labelIntersects = function(box) {
+  Renderer.prototype._labelIntersects = function(box: any) {
     var cellSize = 120;
     var x1 = Math.floor(box.x1 / cellSize), x2 = Math.floor(box.x2 / cellSize);
     var y1 = Math.floor(box.y1 / cellSize), y2 = Math.floor(box.y2 / cellSize);
@@ -767,8 +767,8 @@
     return false;
   };
 
-  Renderer.prototype.hitTestNode = function(sx, sy) {
-    var best = null, bestDist = Infinity;
+  Renderer.prototype.hitTestNode = function(sx: any, sy: any) {
+    var best: any = null, bestDist = Infinity;
     var cellSize = 26;
     var cellX = Math.floor(sx / cellSize);
     var cellY = Math.floor(sy / cellSize);
@@ -786,7 +786,7 @@
     return best;
   };
 
-  Renderer.prototype.hitTestEdge = function(sx, sy) {
+  Renderer.prototype.hitTestEdge = function(sx: any, sy: any) {
     if (this.performanceTier > 0 && !this._selection) return null;
     var margin = 8;
     for (var i = 0; i < this._drawnEdges.length; i++) {

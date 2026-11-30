@@ -40,7 +40,7 @@ const workerScope = self as unknown as {
   postMessage(message: unknown, transfer?: Transferable[]): void;
 };
 
-workerScope.onmessage = ({ data }) => {
+workerScope.onmessage = ({ data }: any) => {
   /* 新请求进来先取消上一轮分片，防止旧布局把新图盖掉。 */
   clearTimeout(timer);
   if (!data.nodes.length) return;
@@ -53,13 +53,13 @@ workerScope.onmessage = ({ data }) => {
 
   /* 星系间的「潮汐桥」：取权重最高的若干条社区间连线（最多 80 条），
      主线程用它画弯曲的连接弧和沿岸星流。 */
-  const bundles = communityLinks.slice().sort((a, b) => b.weight - a.weight).slice(0, Math.min(80, communities.length * 2));
-  const bundlePairs = new Uint16Array(bundles.flatMap(link => [link.source, link.target]));
-  const bundleWeights = new Float32Array(bundles.map(link => link.weight));
+  const bundles = communityLinks.slice().sort((a: any, b: any) => b.weight - a.weight).slice(0, Math.min(80, communities.length * 2));
+  const bundlePairs = new Uint16Array(bundles.flatMap((link: any) => [link.source, link.target]));
+  const bundleWeights = new Float32Array(bundles.map((link: any) => link.weight));
 
   let remaining = iterations;
 
-  function step(): void {
+  function step(this: any): void {
     const count = Math.min(8, remaining);
     simulation.tick(count);
     remaining -= count;
@@ -70,11 +70,11 @@ workerScope.onmessage = ({ data }) => {
     const communityIds = new Uint16Array(nodes.length);
     const hubs = new Uint32Array(communities.length), communityRadii = new Float32Array(communities.length);
     const galaxyTypes = new Uint8Array(communities.length);
-    nodes.forEach((node, index) => {
+    nodes.forEach((node: any, index: any) => {
       positions.set([node.x, node.y, node.z], index * 3);
       communityIds[index] = node.community;
     });
-    communities.forEach(group => {
+    communities.forEach((group: any) => {
       hubs[group.id] = group.hub;
       communityRadii[group.id] = group.radius;
       galaxyTypes[group.id] = group.galaxyType;

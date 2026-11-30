@@ -26,27 +26,27 @@ const atom = require('./atom');
 const DEFAULT_SWEEP_LIMIT = 5000;
 const DEFAULT_REINFORCEMENT_BOOST = 0.18;
 // 可迁移状态的记忆才参与巡检（superseded/forgotten 是终态）
-const SWEEPABLE_STATUSES = Object.freeze([
+const SWEEPABLE_STATUSES: readonly any[] = Object.freeze([
   atom.AtomStatus.ACTIVE,
   atom.AtomStatus.DORMANT,
   atom.AtomStatus.EXPIRED,
 ]);
 
-const noopLogger = { debug() {}, info() {}, warn() {}, error() {} };
+const noopLogger: any = { debug() {}, info() {}, warn() {}, error() {} };
 
-function num(value, fallback) {
+function num(value: any, fallback: any) {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
 
-function clamp01(n) {
+function clamp01(n: any) {
   const v = Number(n);
   if (!Number.isFinite(v)) return 0;
   return Math.min(1, Math.max(0, v));
 }
 
 /** 写一条 patrol_log（巡检/整理共用）。 */
-function writePatrolLog(db, kind, detail) {
+function writePatrolLog(db: any, kind: any, detail: any) {
   try {
     db.prepare('INSERT INTO patrol_log(kind, detail, created_at) VALUES (?, ?, ?)')
       .run(kind, JSON.stringify(detail ?? {}), dbm.nowSec());
@@ -64,7 +64,7 @@ function writePatrolLog(db, kind, detail) {
  * @returns {{scanned:number, dormant:number, expired:number, reactivated:number,
  *            unchanged:number, changes:Array<{id:number, from:string, to:string, weight:number}>}}
  */
-function sweep(db, cfg: any = {}, { nowSec, limit, logger, dryRun = false }: any = {}) {
+function sweep(db: any, cfg: any = {}, { nowSec, limit, logger, dryRun = false }: any = {}) {
   const log = logger || noopLogger;
   const now = num(nowSec, dbm.nowSec());
   const maxRows = Math.max(1, num(limit, num(cfg.sweepLimit, DEFAULT_SWEEP_LIMIT)));
@@ -76,7 +76,7 @@ function sweep(db, cfg: any = {}, { nowSec, limit, logger, dryRun = false }: any
       ORDER BY updated_at ASC
       LIMIT ?`).all(...SWEEPABLE_STATUSES, maxRows);
 
-  const changes = [];
+  const changes: any = [];
   let dormant = 0;
   let expired = 0;
   let reactivated = 0;
@@ -96,13 +96,13 @@ function sweep(db, cfg: any = {}, { nowSec, limit, logger, dryRun = false }: any
     if (!dryRun) {
       try {
         dbm.updateMemory(db, Number(row.id), { status: nextStatus });
-      } catch (e) {
+      } catch (e: any) {
         log.warn(`[decay] 状态迁移失败 id=${row.id}: ${e.message}`);
       }
     }
   }
 
-  const result = { scanned: rows.length, dormant, expired, reactivated, unchanged, changes };
+  const result: any = { scanned: rows.length, dormant, expired, reactivated, unchanged, changes };
   if (!dryRun) {
     writePatrolLog(db, 'decay_sweep', {
       at: now,
@@ -129,9 +129,9 @@ function sweep(db, cfg: any = {}, { nowSec, limit, logger, dryRun = false }: any
  * @param {{nowSec?:number, logger?:Record<string, any>}} [opts]
  * @returns {number} 实际被强化的记忆条数
  */
-function reinforce(db, ids, cfg: any = {}, { nowSec, logger }: any = {}) {
+function reinforce(db: any, ids: any, cfg: any = {}, { nowSec, logger }: any = {}) {
   const log = logger || noopLogger;
-  const list = [...new Set((Array.isArray(ids) ? ids : [ids]).map(Number).filter(Number.isFinite))];
+  const list: any = [...new Set((Array.isArray(ids) ? ids : [ids]).map(Number).filter(Number.isFinite))];
   if (!list.length) return 0;
   const now = num(nowSec, dbm.nowSec());
   const boost = Math.min(1, Math.max(0, num(cfg.reinforcementBoost, DEFAULT_REINFORCEMENT_BOOST)));
@@ -153,7 +153,7 @@ function reinforce(db, ids, cfg: any = {}, { nowSec, logger }: any = {}) {
     try {
       dbm.updateMemory(db, id, patch);
       updated += 1;
-    } catch (e) {
+    } catch (e: any) {
       log.warn(`[decay] 强化失败 id=${id}: ${e.message}`);
     }
   }
@@ -171,7 +171,7 @@ function reinforce(db, ids, cfg: any = {}, { nowSec, logger }: any = {}) {
  * @param {{nowSec?:number, limit?:number}} [opts]
  * @returns {Array<{id:number, status:string, weight:number, nextStatus:string}>}
  */
-function inspect(db, cfg: any = {}, { nowSec, limit }: any = {}) {
+function inspect(db: any, cfg: any = {}, { nowSec, limit }: any = {}) {
   const now = num(nowSec, dbm.nowSec());
   const maxRows = Math.max(1, num(limit, num(cfg.sweepLimit, DEFAULT_SWEEP_LIMIT)));
   const placeholders = SWEEPABLE_STATUSES.map(() => '?').join(',');
@@ -180,7 +180,7 @@ function inspect(db, cfg: any = {}, { nowSec, limit }: any = {}) {
       FROM memories
       WHERE status IN (${placeholders})
       LIMIT ?`).all(...SWEEPABLE_STATUSES, maxRows);
-  return rows.map((row) => {
+  return rows.map((row: any) => {
     const weight = atom.weightOf(row, now);
     return {
       id: Number(row.id),

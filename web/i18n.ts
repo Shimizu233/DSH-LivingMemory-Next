@@ -2,10 +2,10 @@
 
 (() => {
   const LANG_KEY = "lmem_lang";
-  const SUPPORTED = ["zh", "en", "ru", "ja"];
+  const SUPPORTED: any = ["zh", "en", "ru", "ja"];
   let urlLanguageOverride = false;
 
-  const MSG = {
+  const MSG: any = {
     /* ---- Common ---- */
     "common.close":       { zh: "关闭", en: "Close", ru: "Закрыть" },
     "common.cancel":      { zh: "取消", en: "Cancel", ru: "Отмена" },
@@ -486,7 +486,7 @@
   };
 
   /* Japanese translations, merged into MSG so every entry keeps one shape. */
-  const MSG_JA = {
+  const MSG_JA: any = {
     "appearance.dark": "ダーク",
     "appearance.light": "ライト",
     "appearance.mode": "カラーモード",
@@ -876,14 +876,14 @@
     "type.preference": "好み",
     "type.relational": "関係"
   };
-  Object.keys(MSG_JA).forEach((key) => {
+  Object.keys(MSG_JA).forEach((key: any) => {
     if (MSG[key]) MSG[key].ja = MSG_JA[key];
   });
 
   /* ---- Engine ---- */
   let currentLang = "zh";
 
-  function getBridgeLocale() {
+  function getBridgeLocale(this: any) {
     try {
       const bridge: any = window.AstrBotPluginView || window.AstrBotPluginPage;
       if (bridge) {
@@ -893,11 +893,11 @@
           if (SUPPORTED.includes(lang)) return lang;
         }
       }
-    } catch (_) { /* ignore */ }
+    } catch (_: any) { /* ignore */ }
     return null;
   }
 
-  function detectLanguage() {
+  function detectLanguage(this: any) {
     try {
       const params = new URLSearchParams(window.location.search);
       const langParam = params.get("lang");
@@ -905,12 +905,12 @@
         urlLanguageOverride = true;
         return langParam;
       }
-    } catch (_) { /* ignore */ }
+    } catch (_: any) { /* ignore */ }
 
     try {
       const stored = localStorage.getItem(LANG_KEY);
       if (stored && SUPPORTED.includes(stored)) return stored;
-    } catch (_) { /* ignore */ }
+    } catch (_: any) { /* ignore */ }
 
     const bridgeLocale = getBridgeLocale();
     if (bridgeLocale) return bridgeLocale;
@@ -918,47 +918,47 @@
     try {
       const nav = (navigator.language || "").split("-")[0];
       if (SUPPORTED.includes(nav)) return nav;
-    } catch (_) { /* ignore */ }
+    } catch (_: any) { /* ignore */ }
 
     return "zh";
   }
 
-  function listenBridgeLocale() {
+  function listenBridgeLocale(this: any) {
     try {
       const bridge: any = window.AstrBotPluginView || window.AstrBotPluginPage;
       if (!bridge || typeof bridge.onContext !== "function") return;
-      bridge.onContext(function (ctx) {
+      bridge.onContext(function (ctx: any) {
         if (!ctx || !ctx.locale) return;
         const lang = String(ctx.locale).split("-")[0];
         let hasLocalOverride = false;
         try {
           hasLocalOverride = SUPPORTED.includes(localStorage.getItem(LANG_KEY));
-        } catch (_) { /* ignore */ }
+        } catch (_: any) { /* ignore */ }
         if (!urlLanguageOverride && !hasLocalOverride && SUPPORTED.includes(lang) && lang !== currentLang) {
-          window.setLanguage(lang, { persist: false, source: "bridge" });
+          window.setLanguage!(lang, { persist: false, source: "bridge" });
         }
       });
-    } catch (_) { /* ignore */ }
+    } catch (_: any) { /* ignore */ }
   }
 
   /**
    * @param {string} key
    * @param {...(string|number)} args - positional replacements for {0}, {1}, ...
    */
-  window.t = function (key, ...args) {
+  window.t = function (key: any, ...args: any[]) {
     const entry = MSG[key];
     let template = entry ? (entry[currentLang] || entry.zh || key) : key;
-    args.forEach((arg, i) => {
+    args.forEach((arg: any, i: any) => {
       template = template.replace(new RegExp("\\{" + i + "\\}", "g"), String(arg ?? ""));
     });
     return template;
   };
 
-  window.setLanguage = function (lang, options = {}) {
+  window.setLanguage = function (lang: any, options: any = {}) {
     if (!SUPPORTED.includes(lang)) return;
     currentLang = lang;
     if (options.persist !== false) {
-      try { localStorage.setItem(LANG_KEY, lang); } catch (_) { /* ignore */ }
+      try { localStorage.setItem(LANG_KEY, lang); } catch (_: any) { /* ignore */ }
     }
     document.documentElement.setAttribute("lang", languageTag(lang));
     applyI18n();
@@ -973,35 +973,35 @@
    * 懒加载页面在首次进入时注册自己的文案（主表保持首屏最小）。
    * @param {Object<string, {zh:string,en:string,ru:string,ja:string}>} messages
    */
-  window.lmRegisterMessages = function (messages) {
+  window.lmRegisterMessages = function (messages: any) {
     if (!messages || typeof messages !== "object") return;
-    Object.keys(messages).forEach(function (key) {
+    Object.keys(messages).forEach(function (key: any) {
       MSG[key] = Object.assign({}, MSG[key], messages[key]);
     });
     applyI18n();
   };
 
-  function applyI18n() {
+  function applyI18n(this: any) {
     // data-i18n → textContent
-    document.querySelectorAll("[data-i18n]").forEach((el) => {
+    document.querySelectorAll("[data-i18n]").forEach((el: any) => {
       el.textContent = window.t(el.getAttribute("data-i18n"));
     });
     // data-i18n-placeholder → placeholder
-    document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((el: any) => {
       el.setAttribute("placeholder", window.t(el.getAttribute("data-i18n-placeholder")));
     });
     // data-i18n-title → title
-    document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    document.querySelectorAll("[data-i18n-title]").forEach((el: any) => {
       el.setAttribute("title", window.t(el.getAttribute("data-i18n-title")));
     });
     // data-i18n-aria → aria-label
-    document.querySelectorAll("[data-i18n-aria]").forEach((el) => {
+    document.querySelectorAll("[data-i18n-aria]").forEach((el: any) => {
       el.setAttribute("aria-label", window.t(el.getAttribute("data-i18n-aria")));
     });
   }
 
   /** 把界面语言映射到 <html lang>；ja 之前漏掉会回落成 en。 */
-  function languageTag(lang) {
+  function languageTag(this: any, lang: any) {
     return lang === "zh" ? "zh-CN" : lang === "ru" ? "ru" : lang === "ja" ? "ja" : "en";
   }
 

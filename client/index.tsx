@@ -502,7 +502,7 @@ const GROUPS: readonly GroupSpec[] = [
   },
 ];
 
-const ALL_FIELDS: readonly FieldSpec[] = GROUPS.flatMap(group => group.fields);
+const ALL_FIELDS: readonly FieldSpec[] = GROUPS.flatMap((group: any) => group.fields);
 
 /** 向量与精排仍由插件直接调用，因此只在这里展示独立密钥控件。 */
 const REF_FIELDS: readonly string[] = ['embeddingApiKeyRef', 'rerankApiKeyRef'];
@@ -560,7 +560,7 @@ function optionKey(field: string, value: string): string {
 
 /* ─────────────────────────── 样式（颜色/边框/底色只用 --dsw-alias-* token） ─────────────────────────── */
 
-const S = {
+const S: any = {
   root: {
     display: 'flex',
     flexDirection: 'column',
@@ -684,8 +684,8 @@ function draftSet(draft: DraftState, key: string, value: unknown): DraftState {
 }
 
 function draftSetMany(draft: DraftState, patch: Record<string, unknown>): DraftState {
-  const touched = { ...draft.touched };
-  const values = { ...draft.values };
+  const touched: any = { ...draft.touched };
+  const values: any = { ...draft.values };
   for (const [key, value] of Object.entries(patch)) {
     touched[key] = true;
     values[key] = value;
@@ -706,12 +706,12 @@ type CatalogState =
 
 /** 目录里指定 id 的 provider 组。 */
 function groupOf(catalog: ModelCatalog, provider: string): ModelProviderGroup | undefined {
-  return catalog.groups.find(group => group.id === provider);
+  return catalog.groups.find((group: any) => group.id === provider);
 }
 
 /** 目录里指定 id 的 model。 */
 function modelOf(catalog: ModelCatalog, provider: string, model: string): ModelCatalogModel | undefined {
-  return groupOf(catalog, provider)?.models.find(candidate => candidate.id === model);
+  return groupOf(catalog, provider)?.models.find((candidate: any) => candidate.id === model);
 }
 
 /* ─────────────────────────── 密钥批量查询 ─────────────────────────── */
@@ -725,7 +725,7 @@ function isRemoteFailure<T>(response: RemoteResult<T>): response is { readonly o
 
 /** 批量 describe（每批 ≤ 64）；失败只影响徽章，不影响整页。 */
 async function describeRefs(ctx: ClientContext, refs: readonly string[]): Promise<Record<string, SecretState>> {
-  const unique = [...new Set(refs.filter(ref => REF_PATTERN.test(ref)))];
+  const unique: any = [...new Set(refs.filter((ref: any) => REF_PATTERN.test(ref)))];
   const out: Record<string, SecretState> = {};
   for (let index = 0; index < unique.length; index += DESCRIBE_BATCH) {
     const batch = unique.slice(index, index + DESCRIBE_BATCH);
@@ -800,7 +800,7 @@ function Select(props: {
     value: props.value,
     disabled: props.disabled === true,
     onChange: (event: any) => { props.onChange(String(event.target.value)); },
-    children: props.options.map(option =>
+    children: props.options.map((option: any) =>
       jsx('option', { value: option.value, children: option.label }, option.value)),
   });
 }
@@ -809,7 +809,7 @@ function SecretBadge(props: { t: Translate; state: SecretState | undefined }): a
   const { t, state } = props;
   if (state === undefined) return jsx('span', { style: S.badge, children: t('loading') });
   if ('error' in state) return jsx('span', { style: S.badge, children: t('secretUnknown') });
-  const parts = [
+  const parts: any = [
     state.configured ? t('secretConfigured') : t('secretNotConfigured'),
     state.writable ? t('secretWritable') : t('secretReadOnly'),
   ];
@@ -1006,7 +1006,7 @@ function SettingsPage(props: any): any {
   }
 
   function touch(key: string, next: unknown): void {
-    setDraft(prev => draftSet(prev, key, next));
+    setDraft((prev: any) => draftSet(prev, key, next));
     if (phase !== 'saving') {
       setPhase('idle');
       setMessage(null);
@@ -1031,7 +1031,7 @@ function SettingsPage(props: any): any {
   useEffect(() => { loadCatalog(); }, [loadCatalog]);
 
   /* ── 密钥徽章：向量与精排引用的当前值变了才重查 ── */
-  const refNames = REF_FIELDS.map(key => textOf(effective(key)).trim()).filter(name => REF_PATTERN.test(name));
+  const refNames = REF_FIELDS.map((key: any) => textOf(effective(key)).trim()).filter((name: any) => REF_PATTERN.test(name));
   const refKey = refNames.join('|');
 
   const refreshSecrets = useCallback(() => {
@@ -1197,7 +1197,7 @@ function SettingsPage(props: any): any {
 
     if (spec.kind === 'enum') {
       const options = (spec.key === 'llmRoute' ? [] : [{ value: '', label: t('unspecified') }]).concat(
-        (spec.options ?? []).map(option => ({ value: option, label: t(optionKey(spec.key, option)) })),
+        (spec.options ?? []).map((option: any) => ({ value: option, label: t(optionKey(spec.key, option)) })),
       );
       return jsxs('div', {
         key: spec.key,
@@ -1323,18 +1323,18 @@ function SettingsPage(props: any): any {
     const applyRoute = (nextProvider: string, nextModel: string): void => {
       const patch: Record<string, unknown> = { llmProvider: nextProvider, llmModel: nextModel };
       if (textOf(effective('llmReasoningEffort')).trim() !== '') patch.llmReasoningEffort = '';
-      setDraft(prev => draftSetMany(prev, patch));
+      setDraft((prev: any) => draftSetMany(prev, patch));
       setPhase('idle');
       setMessage(null);
     };
 
     const routeValue = provider !== '' && model !== '' ? JSON.stringify([provider, model]) : '';
-    const modelOptions: Array<{ value: string; label: string }> = listed.groups.flatMap(providerGroup =>
-      providerGroup.models.map(modelEntry => ({
+    const modelOptions: Array<{ value: string; label: string }> = listed.groups.flatMap((providerGroup: any) =>
+      providerGroup.models.map((modelEntry: any) => ({
         value: JSON.stringify([providerGroup.id, modelEntry.id]),
         label: `${providerGroup.name} / ${modelEntry.name}`,
       })));
-    if (routeValue !== '' && !modelOptions.some(option => option.value === routeValue)) {
+    if (routeValue !== '' && !modelOptions.some((option: any) => option.value === routeValue)) {
       modelOptions.unshift({ value: routeValue, label: `${t('customOption')}: ${provider} / ${model}` });
     }
     if (routeValue === '') modelOptions.unshift({ value: '', label: t('unspecified') });
@@ -1380,7 +1380,7 @@ function SettingsPage(props: any): any {
       { value: '', label: t('effortDefault') },
     ];
     for (const entry of efforts) effortOptions.push({ value: entry.id, label: entry.name });
-    if (effort !== '' && !efforts.some(entry => entry.id === effort)) {
+    if (effort !== '' && !efforts.some((entry: any) => entry.id === effort)) {
       effortOptions.push({ value: effort, label: `${t('customOption')}: ${effort}` });
     }
     const unsupported = catalog.kind === 'ready'
@@ -1406,19 +1406,19 @@ function SettingsPage(props: any): any {
 
   /** 抽取页固定为“模型来源 → 固定模型 → 额外参数”三层。 */
   function renderExtractionSettings(): any {
-    const llm = GROUPS.find(group => group.id === 'llm');
+    const llm = GROUPS.find((group: any) => group.id === 'llm');
     const fields = llm?.fields ?? [];
     const route = textOf(effective('llmRoute')).trim() || 'fixed';
-    const routeSpec = fields.find(spec => spec.key === 'llmRoute');
+    const routeSpec = fields.find((spec: any) => spec.key === 'llmRoute');
     const fixedProvider = textOf(effective('llmProvider')).trim();
     const fixedModel = textOf(effective('llmModel')).trim();
     const fixedSummary = fixedProvider !== '' && fixedModel !== ''
       ? `${fixedProvider} / ${fixedModel}`
       : t('llmNoFallback');
     const extraSpecs = LLM_EXTRA_KEYS
-      .filter(key => route === 'fixed' || key !== 'llmReasoningEffort')
-      .map(key => fields.find(spec => spec.key === key))
-      .filter((spec): spec is FieldSpec => spec !== undefined);
+      .filter((key: any) => route === 'fixed' || key !== 'llmReasoningEffort')
+      .map((key: any) => fields.find((spec: any) => spec.key === key))
+      .filter((spec: any): spec is FieldSpec => spec !== undefined);
     return jsxs(Fragment, {
       children: [
         jsxs('section', {
@@ -1448,7 +1448,7 @@ function SettingsPage(props: any): any {
           style: S.group,
           children: [
             jsx('div', { style: S.groupTitle, children: t('sectionLlmExtra') }),
-            ...extraSpecs.map(spec => spec.key === 'llmReasoningEffort' ? renderReasoningEffort() : renderField(spec)),
+            ...extraSpecs.map((spec: any) => spec.key === 'llmReasoningEffort' ? renderReasoningEffort() : renderField(spec)),
           ],
         }, 'llm-extra'),
       ],
@@ -1460,8 +1460,8 @@ function SettingsPage(props: any): any {
   }
 
   const groups = TAB_GROUPS[tab]
-    .map(groupId => GROUPS.find(group => group.id === groupId))
-    .filter((group): group is GroupSpec => group !== undefined);
+    .map((groupId: any) => GROUPS.find((group: any) => group.id === groupId))
+    .filter((group: any): group is GroupSpec => group !== undefined);
 
   const canSave = writable && dirtyCount > 0 && invalidKeys.length === 0 && phase !== 'saving';
 
@@ -1471,7 +1471,7 @@ function SettingsPage(props: any): any {
       jsx('div', {
         role: 'tablist',
         style: S.tabs,
-        children: SUB_TABS.map(item =>
+        children: SUB_TABS.map((item: any) =>
           jsx('button', {
             type: 'button',
             role: 'tab',
@@ -1490,12 +1490,12 @@ function SettingsPage(props: any): any {
           style: S.pane,
           children: [
             tab === 'extract' ? renderExtractionSettings() : null,
-            ...groups.map(group =>
+            ...groups.map((group: any) =>
               jsxs('section', {
                 style: S.group,
                 children: [
                   jsx('div', { style: S.groupTitle, children: t(group.title) }),
-                  ...group.fields.map(spec => renderField(spec)),
+                  ...group.fields.map((spec: any) => renderField(spec)),
                 ],
               }, group.id)),
             tab === 'board'
@@ -1578,7 +1578,7 @@ function BoardPanelView(props: any): any {
  * 本模块要用的 Client 服务。Cordis 保证它们就绪后才调用 apply，
  * 因此 apply 内部不做任何 `ctx.get(...)` 探测或重试。
  */
-export const inject = [
+export const inject: any = [
   'slots',
   'locale',
   'configForms',

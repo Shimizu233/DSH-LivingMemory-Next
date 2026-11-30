@@ -12,7 +12,7 @@
   /* ═══════════════════════════════════════════════════════════════
      Interaction — mouse / touch
      ═══════════════════════════════════════════════════════════════ */
-  function Interaction(container, canvas, renderer, callbacks) {
+  function Interaction(this: any, container: any, canvas: any, renderer: any, callbacks: any) {
     this.container = container;
     this.canvas = canvas;
     this.renderer = renderer;
@@ -37,13 +37,13 @@
   Interaction.prototype._bind = function() {
     var self = this;
     var el = this.canvas;
-    function listen(target: any, name: string, callback: (...args: any[]) => void, options?: any) {
+    function listen(this: any, target: any, name: string, callback: (...args: any[]) => void, options?: any) {
       target.addEventListener(name, callback, options);
       self._listeners.push({ target: target, name: name, callback: callback, options: options });
     }
-    listen(el, "mousedown", function(e) { self._flushMove(); self._onMouseDown(e); });
-    listen(el, "mousemove", function(e) { self._queueMove(e); });
-    listen(window, "mouseup", function(e) { self._onMouseUp(e); });
+    listen(el, "mousedown", function(e: any) { self._flushMove(); self._onMouseDown(e); });
+    listen(el, "mousemove", function(e: any) { self._queueMove(e); });
+    listen(window, "mouseup", function(e: any) { self._onMouseUp(e); });
     listen(el, "mouseleave", function() {
       self._cancelGesture();
       if (self._hoverId !== null) {
@@ -52,17 +52,17 @@
         self._requestRender();
       }
     });
-    listen(el, "wheel", function(e) { self._onWheel(e); }, { passive: false });
-    listen(el, "dblclick", function(e) { self._onDblClick(e); });
-    listen(el, "touchstart", function(e) { self._onTouchStart(e); }, { passive: false });
-    listen(el, "touchmove", function(e) { self._onTouchMove(e); }, { passive: false });
-    listen(el, "touchend", function(e) { self._onTouchEnd(e); });
+    listen(el, "wheel", function(e: any) { self._onWheel(e); }, { passive: false });
+    listen(el, "dblclick", function(e: any) { self._onDblClick(e); });
+    listen(el, "touchstart", function(e: any) { self._onTouchStart(e); }, { passive: false });
+    listen(el, "touchmove", function(e: any) { self._onTouchMove(e); }, { passive: false });
+    listen(el, "touchend", function(e: any) { self._onTouchEnd(e); });
     listen(el, "touchcancel", function() { self._cancelGesture(); self._pinching = false; self._pinchDist = 0; });
-    listen(el, "contextmenu", function(e) { e.preventDefault(); });
+    listen(el, "contextmenu", function(e: any) { e.preventDefault(); });
   };
 
   // Hit testing and coordinate reads happen once per frame, using the latest pointer.
-  Interaction.prototype._queueMove = function(e) {
+  Interaction.prototype._queueMove = function(e: any) {
     this._pendingMove = { clientX: e.clientX, clientY: e.clientY };
     if (this._moveFrame !== null) return;
     var self = this;
@@ -91,7 +91,7 @@
 
   Interaction.prototype.destroy = function() {
     this._cancelGesture();
-    this._listeners.forEach(function(listener) {
+    this._listeners.forEach(function(listener: any) {
       listener.target.removeEventListener(listener.name, listener.callback, listener.options);
     });
     this._listeners = [];
@@ -101,7 +101,7 @@
     if (this.cb.onRenderRequest) this.cb.onRenderRequest();
   };
 
-  Interaction.prototype._onMouseDown = function(e) {
+  Interaction.prototype._onMouseDown = function(e: any) {
     var pos = getPos(e, this.canvas);
     var hit = this.renderer.hitTestNode(pos.x, pos.y);
     if (hit && e.button === 0) {
@@ -121,7 +121,7 @@
     }
   };
 
-  Interaction.prototype._onMouseMove = function(e) {
+  Interaction.prototype._onMouseMove = function(e: any) {
     var pos = getPos(e, this.canvas);
     var vr = this.renderer.viewport;
 
@@ -175,7 +175,7 @@
     this.canvas.style.cursor = this._panning ? "grabbing" : "grab";
   };
 
-  Interaction.prototype._onMouseUp = function(e) {
+  Interaction.prototype._onMouseUp = function(e: any) {
     this._flushMove();
     if (this._dragging && this._dragNode) {
       var pos = getPos(e, this.canvas);
@@ -195,7 +195,7 @@
     this.canvas.style.cursor = "grab";
   };
 
-  Interaction.prototype._onWheel = function(e) {
+  Interaction.prototype._onWheel = function(e: any) {
     e.preventDefault();
     this._flushMove();
     var vr = this.renderer.viewport;
@@ -210,13 +210,13 @@
     this._requestRender();
   };
 
-  Interaction.prototype._onDblClick = function(e) {
+  Interaction.prototype._onDblClick = function(e: any) {
     var pos = getPos(e, this.canvas);
     var hit = this.renderer.hitTestNode(pos.x, pos.y);
     if (hit && this.cb.onNodeDblClick) this.cb.onNodeDblClick(hit.id);
   };
 
-  Interaction.prototype._onTouchStart = function(e) {
+  Interaction.prototype._onTouchStart = function(e: any) {
     e.preventDefault();
     if (e.touches.length === 2) {
       this._cancelGesture();
@@ -233,7 +233,7 @@
     }
   };
 
-  Interaction.prototype._onTouchMove = function(e) {
+  Interaction.prototype._onTouchMove = function(e: any) {
     e.preventDefault();
     if (e.touches.length === 2 && this._pinchDist > 0) {
       var t0 = e.touches[0], t1 = e.touches[1];
@@ -251,7 +251,7 @@
     }
   };
 
-  Interaction.prototype._onTouchEnd = function(e) {
+  Interaction.prototype._onTouchEnd = function(e: any) {
     if (this._pinching) {
       if (!e.touches.length) { this._pinching = false; this._pinchDist = 0; }
       return;

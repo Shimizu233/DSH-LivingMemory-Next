@@ -5,7 +5,7 @@
  */
 
 /** 原子类型枚举（冻结，值为字符串字面量）。 */
-const AtomType = Object.freeze({
+const AtomType: Record<string, any> = Object.freeze({
   EPISODIC: 'episodic',
   FACTUAL: 'factual',
   RELATIONAL: 'relational',
@@ -14,13 +14,13 @@ const AtomType = Object.freeze({
   UNKNOWN: 'unknown',
 });
 
-const DecayType = Object.freeze({
+const DecayType: Record<string, any> = Object.freeze({
   LINEAR: 'linear',
   EXPONENTIAL: 'exponential',
   STEP: 'step',
 });
 
-const AtomStatus = Object.freeze({
+const AtomStatus: Record<string, any> = Object.freeze({
   ACTIVE: 'active',
   DORMANT: 'dormant',
   SUPERSEDED: 'superseded',
@@ -29,7 +29,7 @@ const AtomStatus = Object.freeze({
 });
 
 /** 每种原子的 base_ttl(天) 与衰减曲线（同上游 _ATOM_TTL_CONFIG）。 */
-const ATOM_TTL_CONFIG = Object.freeze({
+const ATOM_TTL_CONFIG: Record<string, any> = Object.freeze({
   [AtomType.EPISODIC]: { baseTtl: 7, decayType: DecayType.EXPONENTIAL },
   [AtomType.PLANNED]: { baseTtl: 2, decayType: DecayType.STEP },
   [AtomType.FACTUAL]: { baseTtl: 180, decayType: DecayType.EXPONENTIAL },
@@ -42,11 +42,11 @@ const ATOM_TTL_CONFIG = Object.freeze({
 const warnedUnknownTypes = new Set();
 /** 仅测试使用：清空去重告警状态，不修改任何记忆数据。 */
 function resetUnknownTypeWarnings() { warnedUnknownTypes.clear(); }
-function normalizeAtomType(v, opts: any = {}) {
+function normalizeAtomType(v: any, opts: any = {}) {
   const s = String(v || '').trim().toLowerCase();
   // 用 some 而不是 includes：AtomType 的值被推成字符串字面量联合，
   // includes 的参数会被收窄成同一联合，传任意 string 不合法。
-  const isKnown = Object.keys(AtomType).some((k) => /** @type {Record<string,string>} */ (AtomType)[k] === s);
+  const isKnown = Object.keys(AtomType).some((k: any) => /** @type {Record<string,string>} */ (AtomType)[k] === s);
   if (isKnown) return s;
   if (opts.warn && !warnedUnknownTypes.has(s)) {
     warnedUnknownTypes.add(s);
@@ -55,7 +55,7 @@ function normalizeAtomType(v, opts: any = {}) {
   return AtomType.UNKNOWN;
 }
 
-function ttlConfigFor(atomType) {
+function ttlConfigFor(atomType: any) {
   return ATOM_TTL_CONFIG[atomType] || ATOM_TTL_CONFIG[AtomType.UNKNOWN];
 }
 
@@ -65,7 +65,7 @@ function ttlConfigFor(atomType) {
  * @param {number} ttlDays
  * @param {number} daysSince
  */
-function computeDecayScore(decayType, ttlDays, daysSince) {
+function computeDecayScore(decayType: any, ttlDays: any, daysSince: any) {
   const effectiveTtl = Math.max(1, Number(ttlDays) || 1);
   const days = Math.max(0, Number(daysSince) || 0);
   const kind = String(decayType || DecayType.EXPONENTIAL).toLowerCase();
@@ -82,7 +82,7 @@ function computeDecayScore(decayType, ttlDays, daysSince) {
  *          created_at:number}} row
  * @param {number} nowSec
  */
-function weightOf(row, nowSec) {
+function weightOf(row: any, nowSec: any) {
   const anchorSec = Number(row.last_accessed_at || row.created_at || nowSec);
   const daysSince = Math.max(0, (nowSec - anchorSec) / 86400);
   const decay = computeDecayScore(row.decay_type, row.base_ttl_days, daysSince);
@@ -99,7 +99,7 @@ function weightOf(row, nowSec) {
  * @param {string} currentStatus
  * @param {{dormantThreshold?:number, expiredThreshold?:number}} cfg
  */
-function statusForWeight(weight, currentStatus, cfg: { dormantThreshold?: number; expiredThreshold?: number } = {}) {
+function statusForWeight(weight: any, currentStatus: any, cfg: { dormantThreshold?: number; expiredThreshold?: number } = {}) {
   const dormant = Number(cfg.dormantThreshold ?? 0.22);
   const expired = Number(cfg.expiredThreshold ?? 0.05);
   if (currentStatus === AtomStatus.SUPERSEDED || currentStatus === AtomStatus.FORGOTTEN) return currentStatus;
@@ -108,7 +108,7 @@ function statusForWeight(weight, currentStatus, cfg: { dormantThreshold?: number
   return AtomStatus.ACTIVE;
 }
 
-function clamp(n, lo, hi) {
+function clamp(n: any, lo: any, hi: any) {
   return Math.min(hi, Math.max(lo, n));
 }
 

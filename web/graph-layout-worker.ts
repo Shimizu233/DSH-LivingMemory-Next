@@ -11,7 +11,7 @@ importScripts("graph-topology.js", "graph-layout-core.js");
 var layout = GraphLayoutCore.createForceLayout();
 var generation = 0;
 
-self.onmessage = function(e) {
+self.onmessage = function(e: any) {
   var msg = e.data;
   if (msg.type === "begin") {
     generation = msg.generation;
@@ -21,7 +21,7 @@ self.onmessage = function(e) {
   if (msg.type === "step") {
     if (msg.generation !== generation) return;
     layout.runLayoutSteps(msg.count);
-    var positions = {};
+    var positions: any = {};
     var sim = layout._sim;
     for (var i = 0; i < sim.length; i++) {
       positions[sim[i].id] = { x: sim[i].x, y: sim[i].y };

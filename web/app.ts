@@ -68,7 +68,7 @@ interface GraphStatsResponse {
   const systemPage = new SystemPage(state, api);
   const promptPage = new PromptPage(state, api);
 
-  function hydrateIcons(): void {
+  function hydrateIcons(this: any): void {
     if (!window.lucide || typeof window.lucide.createIcons !== "function") return;
     window.lucide.createIcons({
       attrs: {
@@ -78,11 +78,11 @@ interface GraphStatsResponse {
     });
   }
 
-  function initMotionField(): void {
+  function initMotionField(this: any): void {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
     let frame = 0;
-    document.addEventListener("pointermove", (event) => {
+    document.addEventListener("pointermove", (event: any) => {
       // 断言只存在于类型层：运行时这里仍是原来那个 event
       const pointerEvent = event as PointerEvent;
       if (frame || document.documentElement.dataset.style !== "editorial") return;
@@ -100,8 +100,8 @@ interface GraphStatsResponse {
      Toast Notification
      ================================================================ */
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
-  function showToast(msg: string, isError = false): void {
-    const el = document.getElementById("toast");
+  function showToast(this: any, msg: string, isError: any = false): void {
+    const el: any = document.getElementById("toast")!;
     el.textContent = msg;
     el.classList.remove("visible", "error");
     if (isError) el.classList.add("error");
@@ -118,7 +118,7 @@ interface GraphStatsResponse {
      ================================================================ */
   let navigationGeneration = 0;
   let pageInitialized = false;
-  async function switchPage(name: string): Promise<void> {
+  async function switchPage(this: any, name: string): Promise<void> {
     if (pageInitialized && name === state.page) return;
     if (memoryPage._bulkBusy || memoryPage._transferBusy) {
       showToast(window.t("flow.waitForSave"));
@@ -131,14 +131,14 @@ interface GraphStatsResponse {
     pageInitialized = true;
     state.page = name;
 
-    document.querySelectorAll(".nav-item[data-page]").forEach(item => {
+    document.querySelectorAll(".nav-item[data-page]").forEach((item: any) => {
       const navItem = item as HTMLElement;
       item.classList.toggle("active", navItem.dataset.page === name);
       if (navItem.dataset.page === name) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     });
 
-    document.querySelectorAll(".page").forEach(p => {
+    document.querySelectorAll(".page").forEach((p: any) => {
       p.classList.toggle("active", p.id === "page-" + name);
     });
 
@@ -146,34 +146,34 @@ interface GraphStatsResponse {
       fetchGraphStats();
       if (window.ensureGraphScene) window.ensureGraphScene();
     }
-    window.lmSetGraphActive(name === "graph");
+    window.lmSetGraphActive?.(name === "graph");
     if (name === "memory") memoryPage.fetch();
     if (name === "recall") { /* 召回页面按需加载 */ }
     if (name === "system") systemPage.fetch();
     if (name === "prompts") promptPage.fetch();
   }
 
-  function normalizeLocale(locale: unknown): string {
+  function normalizeLocale(this: any, locale: unknown): string {
     const lang = String(locale || "").split("-")[0];
     return ["zh", "en", "ru"].includes(lang) ? lang : "zh";
   }
 
-  function getCurrentLanguage(): string {
+  function getCurrentLanguage(this: any): string {
     if (typeof window.getLanguage === "function") {
       return window.getLanguage();
     }
     return normalizeLocale(api.bridge?.getLocale?.());
   }
 
-  function initSidebar(): void {
-    document.querySelectorAll(".nav-item[data-page]").forEach(item => {
+  function initSidebar(this: any): void {
+    document.querySelectorAll(".nav-item[data-page]").forEach((item: any) => {
       item.addEventListener("click", () => {
-        switchPage((item as HTMLElement).dataset.page);
+        switchPage((item as HTMLElement).dataset.page!);
       });
     });
 
-    const langMenu = document.getElementById("lang-menu");
-    document.querySelectorAll(".lang-option[data-lang]").forEach(option => {
+    const langMenu: any = document.getElementById("lang-menu")!;
+    document.querySelectorAll(".lang-option[data-lang]").forEach((option: any) => {
       option.addEventListener("click", () => {
         const lang = (option as HTMLElement).dataset.lang;
         if (!lang) return;
@@ -183,7 +183,7 @@ interface GraphStatsResponse {
         } else {
           try {
             localStorage.setItem("lmem_lang", lang);
-          } catch (e) {
+          } catch (e: any) {
             console.warn("[LM] Failed to save language to localStorage:", e);
           }
         }
@@ -199,7 +199,7 @@ interface GraphStatsResponse {
     });
 
     if (langMenu) {
-      langMenu.addEventListener("toggle", (e) => {
+      langMenu.addEventListener("toggle", (e: any) => {
         if ((e as ToggleEvent).newState === "open") {
           updateLanguageMenu();
         }
@@ -207,17 +207,17 @@ interface GraphStatsResponse {
     }
   }
 
-  function updateLanguageMenu(): void {
+  function updateLanguageMenu(this: any): void {
     const currentLang = getCurrentLanguage();
 
-    document.querySelectorAll(".lang-option[data-lang]").forEach(option => {
+    document.querySelectorAll(".lang-option[data-lang]").forEach((option: any) => {
       const active = (option as HTMLElement).dataset.lang === currentLang;
       option.classList.toggle("active", active);
       option.setAttribute("aria-current", active ? "true" : "false");
     });
   }
 
-  function refreshDynamicI18n(): void {
+  function refreshDynamicI18n(this: any): void {
     updateLanguageMenu();
 
     if (state.page === "memory") {
@@ -235,7 +235,7 @@ interface GraphStatsResponse {
       promptPage.refreshEditorTitle();
     }
 
-    const peekPanelEl = document.getElementById("peek-panel");
+    const peekPanelEl: any = document.getElementById("peek-panel")!;
     const peekVisible = peekPanelEl && peekPanelEl.classList.contains("visible");
     if (peekVisible && !state.isEditing && !peekPanel._confirmResolve && !peekPanel._batchEditResolve) {
       if (state._detailCache) {
@@ -249,22 +249,22 @@ interface GraphStatsResponse {
   /* ================================================================
      Graph Page (依赖 graph-ui.js)
      ================================================================ */
-  async function fetchGraphStats(): Promise<void> {
+  async function fetchGraphStats(this: any): Promise<void> {
     try {
       const data: GraphStatsResponse = await api.get("stats");
 
-      document.getElementById("gs-total").textContent = String(data.total_memories || 0);
-      document.getElementById("gs-nodes").textContent = String(data.graph_nodes || 0);
-      document.getElementById("gs-edges").textContent = String(data.graph_edges || 0);
+      document.getElementById("gs-total")!.textContent = String(data.total_memories || 0);
+      document.getElementById("gs-nodes")!.textContent = String(data.graph_nodes || 0);
+      document.getElementById("gs-edges")!.textContent = String(data.graph_edges || 0);
 
       const sessions = data.sessions || {};
       const sessionIds = typeof sessions === "object" ? Object.keys(sessions) : [];
-      document.getElementById("gs-sessions").textContent = String(sessionIds.length);
+      document.getElementById("gs-sessions")!.textContent = String(sessionIds.length);
 
-      const sessionOptions = document.getElementById("graph-session-options");
+      const sessionOptions: any = document.getElementById("graph-session-options")!;
       if (sessionOptions) {
         sessionOptions.innerHTML = sessionIds
-          .map(id => '<option value="' + esc(String(id)) + '"></option>')
+          .map((id: any) => '<option value="' + esc(String(id)) + '"></option>')
           .join("");
       }
     } catch (e: any) {
@@ -275,14 +275,14 @@ interface GraphStatsResponse {
   /* ================================================================
      Initialization
      ================================================================ */
-  async function init(): Promise<void> {
+  async function init(this: any): Promise<void> {
     hydrateIcons();
     initMotionField();
     window.LMAppearance.init();
     const context = await api.ready();
 
     if (api.bridge && typeof api.bridge.onContext === "function") {
-      api.bridge.onContext((ctx) => {
+      api.bridge.onContext((ctx: any) => {
         window.LMAppearance.setContext(ctx);
 
         if (ctx && ctx.locale) {
@@ -298,12 +298,12 @@ interface GraphStatsResponse {
     memoryPage.initEventListeners();
     recallPage.initEventListeners();
     systemPage.initEventListeners();
-    document.getElementById("prompt-retry")?.addEventListener("click", () => promptPage.fetch());
+    document.getElementById("prompt-retry")!?.addEventListener("click", () => promptPage.fetch());
 
-    document.getElementById("peek-close").addEventListener("click", () => peekPanel.requestClose());
-    document.getElementById("peek-overlay").addEventListener("click", () => peekPanel.requestClose());
+    document.getElementById("peek-close")!.addEventListener("click", () => peekPanel.requestClose());
+    document.getElementById("peek-overlay")!.addEventListener("click", () => peekPanel.requestClose());
 
-    document.addEventListener("keydown", async (e) => {
+    document.addEventListener("keydown", async (e: any) => {
       if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
         e.preventDefault();
         if (!await peekPanel.handleEscape() && state.page === "prompts" && promptPage.editingId) {
@@ -311,7 +311,7 @@ interface GraphStatsResponse {
         }
       }
     });
-    window.addEventListener("beforeunload", event => {
+    window.addEventListener("beforeunload", (event: any) => {
       if (promptPage.hasUnsavedChanges() || peekPanel.hasUnsavedChanges() || memoryPage._bulkBusy || memoryPage._transferBusy) {
         event.preventDefault();
         event.returnValue = "";
@@ -328,16 +328,16 @@ interface GraphStatsResponse {
      ================================================================ */
   window.lmState = state;
   window.lmShowToast = showToast;
-  window.lmSwitchPage = (name) => switchPage(name);
-  window.lmOpenPeekNode = (nodeData) => peekPanel.renderNode(nodeData);
-  window.lmOpenPeekMemory = (memory) => peekPanel.renderMemory(memory);
+  window.lmSwitchPage = (name: any) => switchPage(name);
+  window.lmOpenPeekNode = (nodeData: any) => peekPanel.renderNode(nodeData);
+  window.lmOpenPeekMemory = (memory: any) => peekPanel.renderMemory(memory);
   window.lmClosePeek = () => peekPanel.requestClose();
   window.lmFetchGraphStats = fetchGraphStats;
   window.lmRefreshMemories = () => memoryPage.fetch();
   window.lmHydrateIcons = hydrateIcons;
 
   // 图谱小视图绘制函数（如果需要）
-  window.lmDrawMiniGraph = (canvas, nodes, edges) => {
+  window.lmDrawMiniGraph = (canvas: any, nodes: any, edges: any) => {
     if (!canvas || !nodes || !nodes.length) return;
 
     const ctx = canvas.getContext("2d");
@@ -348,7 +348,7 @@ interface GraphStatsResponse {
     ctx.clearRect(0, 0, W, H);
 
     // 简单布局算法
-    const positions = nodes.map((node, i) => {
+    const positions = nodes.map((node: any, i: any) => {
       const angle = (i / nodes.length) * Math.PI * 2;
       const r = Math.min(W, H) * 0.3;
       return {
@@ -362,9 +362,9 @@ interface GraphStatsResponse {
     if (edges && edges.length) {
       ctx.strokeStyle = palette.getPropertyValue("--text-tertiary").trim();
       ctx.lineWidth = 1;
-      edges.forEach(edge => {
-        const source = positions.find(p => p.node.id === edge.source || p.node.id === edge.from);
-        const target = positions.find(p => p.node.id === edge.target || p.node.id === edge.to);
+      edges.forEach((edge: any) => {
+        const source = positions.find((p: any) => p.node.id === edge.source || p.node.id === edge.from);
+        const target = positions.find((p: any) => p.node.id === edge.target || p.node.id === edge.to);
         if (source && target) {
           ctx.beginPath();
           ctx.moveTo(source.x, source.y);
@@ -375,7 +375,7 @@ interface GraphStatsResponse {
     }
 
     // 绘制节点
-    positions.forEach(pos => {
+    positions.forEach((pos: any) => {
       ctx.fillStyle = palette.getPropertyValue("--accent").trim();
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, 4, 0, Math.PI * 2);

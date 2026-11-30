@@ -24,7 +24,7 @@
       ")\\s*"
   );
 
-  function compactFactLabel(label, personNames) {
+  function compactFactLabel(this: any, label: any, personNames: any) {
     var text = String(label || "").trim();
     if (!text) return text;
     /* 剥离开头的「人物名 + 空格」前缀（最多 2 个，适配多人事实）。 */
@@ -49,7 +49,7 @@
   /* Worker 版布局：布局迭代在 Web Worker 中运行，主线程零 CPU 占用。
      runLayoutSteps 返回 Promise（消息回包后 resolve），接口其余部分
      与内联布局一致，供 Animator 无差别使用。 */
-  function WorkerForceLayout() {
+  function WorkerForceLayout(this: any) {
     this.isWorker = false;
     this._done = true;
     this.positions = {};
@@ -66,8 +66,8 @@
       this._worker = new Worker("./assets/graph-layout-worker.min.js?protocol=2");
       this.isWorker = true;
       var self = this;
-      this._worker.onmessage = function(e) { self._onMessage(e.data); };
-      this._worker.onerror = this._worker.onmessageerror = function(e) {
+      this._worker.onmessage = function(e: any) { self._onMessage(e.data); };
+      this._worker.onerror = this._worker.onmessageerror = function(e: any) {
         if (e.preventDefault) e.preventDefault();
         self._failed = true;
         self._worker.terminate();
@@ -77,12 +77,12 @@
           pending.reject(new Error("Graph layout worker failed"));
         }
       };
-    } catch (err) {
+    } catch (err: any) {
       this._worker = null;
     }
   }
 
-  WorkerForceLayout.prototype.begin = function(nodes, edges, centerId) {
+  WorkerForceLayout.prototype.begin = function(nodes: any, edges: any, centerId: any) {
     this.invalidate();
     this._done = false;
     this.centerId = centerId == null ? null : centerId;
@@ -91,19 +91,19 @@
     this._worker.postMessage({
       type: "begin",
       generation: this._generation,
-      nodes: nodes.map(function(n) {
+      nodes: nodes.map(function(n: any) {
         return { id: n.id, weight: n.weight || 0, degree: n.degree || 0, memory_count: n.memory_count || 0 };
       }),
-      edges: edges.map(function(e) {
+      edges: edges.map(function(e: any) {
         return { id: e.id, source: e.source, target: e.target, weight: e.weight || 1, confidence: e.confidence || 0.8 };
       }),
       centerId: centerId == null ? null : centerId,
     });
   };
 
-  WorkerForceLayout.prototype.runLayoutSteps = function(count) {
+  WorkerForceLayout.prototype.runLayoutSteps = function(count: any) {
     var self = this;
-    return new Promise(function(resolve, reject) {
+    return new Promise(function(resolve: any, reject: any) {
       if (self._failed) { reject(new Error("Graph layout worker failed")); return; }
       self._pending = { resolve: resolve, reject: reject };
       self._worker.postMessage({ type: "step", count: count, generation: self._generation });
@@ -128,20 +128,20 @@
     this._worker.postMessage({ type: "end", generation: this._generation });
   };
 
-  WorkerForceLayout.prototype.compute = function(nodes, edges, focusId) {
+  WorkerForceLayout.prototype.compute = function(nodes: any, edges: any, focusId: any) {
     this.begin(nodes, edges, focusId);
   };
 
-  WorkerForceLayout.prototype.getTarget = function(nodeId) {
+  WorkerForceLayout.prototype.getTarget = function(nodeId: any) {
     var p = this.positions[nodeId];
     return p || { tx: 0, ty: 0 };
   };
 
-  WorkerForceLayout.prototype.getRing = function(nodeId) {
+  WorkerForceLayout.prototype.getRing = function(nodeId: any) {
     return this.rings[nodeId] != null ? this.rings[nodeId] : 1;
   };
 
-  WorkerForceLayout.prototype._onMessage = function(msg) {
+  WorkerForceLayout.prototype._onMessage = function(msg: any) {
     if (this._failed || msg.generation !== this._generation) return;
     if (msg.type === "positions") {
       this._lastSimPositions = msg.positions;
@@ -162,7 +162,7 @@
   /* ═══════════════════════════════════════════════════════════════
      Animator — RAF loop with layout position tweening
      ═══════════════════════════════════════════════════════════════ */
-  function Animator(renderer, interaction) {
+  function Animator(this: any, renderer: any, interaction: any) {
     this.renderer = renderer;
     this.interaction = interaction;
     this._running = false;
@@ -192,16 +192,16 @@
   Animator.prototype._createLayout = function() {
     if (typeof Worker === "function") {
       try {
-        var workerLayout = new WorkerForceLayout();
+        var workerLayout = new (WorkerForceLayout as any)();
         if (workerLayout.isWorker) return workerLayout;
-      } catch (err) {
+      } catch (err: any) {
         /* fall through to inline layout */
       }
     }
     return new ForceDirectedLayout();
   };
 
-  Animator.prototype.fitViewport = function(options) {
+  Animator.prototype.fitViewport = function(options: any) {
     options = options || {};
     if (!this._nodes.length || !this.renderer.width || !this.renderer.height) return;
 
@@ -268,7 +268,7 @@
    * 离开图谱页时必须显式停下氛围动画，回来时再恢复
    * @param {boolean} visible - 图谱页当前是否可见
    */
-  Animator.prototype.setPageVisible = function(visible) {
+  Animator.prototype.setPageVisible = function(visible: any) {
     this._pageVisible = !!visible;
     if (visible) {
       this.wake();
@@ -277,12 +277,12 @@
     }
   };
 
-  Animator.prototype.setData = function(nodes, edges) {
+  Animator.prototype.setData = function(nodes: any, edges: any) {
     var self = this;
     this._nodes = nodes;
     this._edges = edges;
     this._nodeMap = {};
-    nodes.forEach(function(n) { self._nodeMap[n.id] = n; });
+    nodes.forEach(function(n: any) { self._nodeMap[n.id] = n; });
     this.renderer._nodesMap = this._nodeMap;
     var tier = this.renderer.configureData(nodes, edges);
     var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -291,11 +291,11 @@
     this._instantLayout = tier >= 2 || reduceMotion;
   };
 
-  Animator.prototype.layoutGraph = function(centerId) {
+  Animator.prototype.layoutGraph = function(centerId: any) {
     var self = this;
     this._layoutGeneration += 1;
     /* Save previous positions for animation */
-    this._nodes.forEach(function(n) {
+    this._nodes.forEach(function(n: any) {
       n._prevX = n.x;
       n._prevY = n.y;
     });
@@ -349,7 +349,7 @@
     if (!signature) return;
     var layout = this._layout;
     if (!layout._done || !layout.positions) return;
-    var entry = {
+    var entry: any = {
       positions: layout.positions,
       rings: layout.rings,
       communities: layout.communities,
@@ -367,13 +367,13 @@
   /* 渐进式布局主循环：每帧跑一批迭代。
      Worker 布局的 runLayoutSteps 返回 Promise，等消息回包后继续；
      内联布局同步执行，await 立即放行。 */
-  Animator.prototype._progressiveLayout = async function(centerId, generation) {
+  Animator.prototype._progressiveLayout = async function(centerId: any, generation: any) {
     var self = this;
     /* 代数守卫：若期间又加载了新图，丢弃这条过期链路。 */
     if (generation !== this._layoutGeneration) return;
     try {
       await this._layout.runLayoutSteps(8);
-    } catch (err) {
+    } catch (err: any) {
       if (generation !== this._layoutGeneration) return;
       if (!this._layout.isWorker) throw err;
       // Worker construction may succeed even when its script is blocked or fails.
@@ -422,21 +422,21 @@
     }
   };
 
-  Animator.prototype._finishLayout = function(centerId, immediate) {
+  Animator.prototype._finishLayout = function(centerId: any, immediate: any) {
     var self = this;
     /* 记住本次布局结果（受限/全量切换时直接复用，免重新布局）。 */
     this._rememberLayout();
     /* Worker 路径的社区编号只在 layout.communities 上，主线程节点对象没有；
        不回填的话社区椭圆只会在 Worker 不可用的内联路径下出现。 */
     var communities = this._layout.communities || {};
-    this._nodes.forEach(function(node) {
+    this._nodes.forEach(function(node: any) {
       if (communities[node.id] != null) node.community = communities[node.id];
     });
     this.renderer.prepareGraph(this._nodes, this._edges, this._layout);
     this.fitViewport({ centerId: centerId });
     this._animProgress = (immediate || this._instantLayout) ? 1 : 0;
     if (immediate || this._instantLayout) {
-      this._nodes.forEach(function(node) {
+      this._nodes.forEach(function(node: any) {
         if (node.fixed) return;
         var target = self._layout.getTarget(node.id);
         node.x = target.tx;
@@ -452,14 +452,14 @@
 
   Animator.prototype._graphSignature = function() {
     /* 轻量签名：排序后的节点 id + 边 key。O(N log N)，远低于力布局成本。 */
-    var nodeIds = this._nodes.map(function(n) { return String(n.id); }).sort().join(",");
-    var edgeKeys = this._edges.map(function(e) {
+    var nodeIds = this._nodes.map(function(n: any) { return String(n.id); }).sort().join(",");
+    var edgeKeys = this._edges.map(function(e: any) {
       return e.source + ">" + e.target;
     }).sort().join(",");
     return nodeIds + "|" + edgeKeys;
   };
 
-  Animator.prototype.recenter = function(centerId) {
+  Animator.prototype.recenter = function(centerId: any) {
     /* 只移动视口复用现有布局，不再触发全量力布局重算（此前 tier 0 会重算）。 */
     this._layout.centerId = centerId == null ? null : centerId;
     if (centerId == null) {
@@ -570,7 +570,7 @@
   /* ═══════════════════════════════════════════════════════════════
      Graph2D — Public API
      ═══════════════════════════════════════════════════════════════ */
-  function Graph2D() {
+  function Graph2D(this: any) {
     this.container = null;
     this.canvas = null;
     this.renderer = null;
@@ -581,7 +581,7 @@
     this._initialized = false;
   }
 
-  Graph2D.prototype.init = function(containerEl, callbacks) {
+  Graph2D.prototype.init = function(containerEl: any, callbacks: any) {
     if (this._initialized) return;
     var self = this;
     this.container = containerEl;
@@ -599,14 +599,14 @@
     this.renderer._selection = this.selection;
 
     this.interaction = new Interaction(this.container, this.canvas, this.renderer, {
-      onNodeClick: function(nodeId) {
+      onNodeClick: function(nodeId: any) {
         self.selectNode(nodeId);
         if (self.callbacks.onNodeClick) self.callbacks.onNodeClick(nodeId);
       },
-      onNodeDblClick: function(nodeId) {
+      onNodeDblClick: function(nodeId: any) {
         if (self.callbacks.onNodeDblClick) self.callbacks.onNodeDblClick(nodeId);
       },
-      onNodeHover: function(nodeId) {
+      onNodeHover: function(nodeId: any) {
         if (self.callbacks.onNodeHover) self.callbacks.onNodeHover(nodeId);
       },
       onBackgroundClick: function() {
@@ -618,7 +618,7 @@
       },
     });
 
-    this.animator = new Animator(this.renderer, this.interaction);
+    this.animator = new (Animator as any)(this.renderer, this.interaction);
     this.renderer.resize();
     this.animator.start();
 
@@ -652,7 +652,7 @@
     this._initialized = true;
   };
 
-  Graph2D.prototype.loadData = function(payload, options) {
+  Graph2D.prototype.loadData = function(payload: any, options: any) {
     options = options || {};
     var snapshot = payload.snapshot || {};
     var rawNodes = snapshot.nodes || [];
@@ -660,16 +660,16 @@
 
     /* 画布显示的 fact 标签去掉「人物名 + 日期时间」前缀（#248），
        完整内容保留在 payload / 详情面板；仅对 fact 节点生效。 */
-    var personNames = [];
-    rawNodes.forEach(function(node) {
+    var personNames: any = [];
+    rawNodes.forEach(function(node: any) {
       if (node.type === "person" && node.label) personNames.push(String(node.label));
     });
-    personNames.sort(function(a, b) { return b.length - a.length; });
+    personNames.sort(function(a: any, b: any) { return b.length - a.length; });
 
     /* Convert to internal format */
-    var seenIds = {};
-    var nodes = [];
-    rawNodes.forEach(function(node) {
+    var seenIds: any = {};
+    var nodes: any = [];
+    rawNodes.forEach(function(node: any) {
       var id = Number(node.id);
       if (seenIds[id]) return;
       seenIds[id] = true;
@@ -692,13 +692,13 @@
       });
     });
 
-    var edges = [];
-    var edgeSeen = {};
-    rawEdges.forEach(function(edge) {
+    var edges: any = [];
+    var edgeSeen: any = {};
+    rawEdges.forEach(function(edge: any) {
       var eid = edge.id != null ? Number(edge.id) : (edge.source + ":" + edge.target + ":" + edge.memory_id);
       if (edgeSeen[eid]) return;
       edgeSeen[eid] = true;
-      var bendSeed = String(eid).split("").reduce(function(sum, character) {
+      var bendSeed = String(eid).split("").reduce(function(sum: any, character: any) {
         return sum + character.charCodeAt(0);
       }, 0);
       edges.push({
@@ -713,8 +713,8 @@
     });
 
     /* Build memory→node index */
-    var mem2node = {};
-    edges.forEach(function(edge) {
+    var mem2node: any = {};
+    edges.forEach(function(edge: any) {
       if (!mem2node[edge.memory_id]) mem2node[edge.memory_id] = new Set();
       mem2node[edge.memory_id].add(edge.source);
       mem2node[edge.memory_id].add(edge.target);
@@ -732,7 +732,7 @@
     }
 
     /* Determine center: if there's a selection, use it; else pick highest weight node */
-    var centerId = null;
+    var centerId: any = null;
     if (this.selection && this.selection.type === "node") {
       centerId = this.selection.id;
     } else if (this.selection && this.selection.type === "memory" && mem2node[this.selection.id]) {
@@ -747,14 +747,14 @@
     this.animator.wake();
   };
 
-  Graph2D.prototype.selectNode = function(nodeId) {
+  Graph2D.prototype.selectNode = function(nodeId: any) {
     this.selection = { type: "node", id: nodeId };
     this.renderer._selection = this.selection;
     /* Recenter on selected node with smooth animation */
     this.animator.recenter(nodeId);
   };
 
-  Graph2D.prototype.selectMemory = function(memoryId) {
+  Graph2D.prototype.selectMemory = function(memoryId: any) {
     this.selection = { type: "memory", id: memoryId };
     this.renderer._selection = this.selection;
     if (this._mem2node && this._mem2node[memoryId]) {
@@ -784,7 +784,7 @@
    * 回到图谱页恢复
    * @param {boolean} active - 图谱页是否可见
    */
-  Graph2D.prototype.setActive = function(active) {
+  Graph2D.prototype.setActive = function(active: any) {
     if (this.animator) this.animator.setPageVisible(active);
   };
 
@@ -828,14 +828,14 @@
     };
   };
 
-  function relationColor(type) {
-    var palette = ["#2a9e96", "#c58c2a", "#df6d62", "#78a94b", "#74868a"];
-    var h = String(type || "related").split("").reduce(function(a, c) { return a * 31 + c.charCodeAt(0); }, 7);
+  function relationColor(this: any, type: any) {
+    var palette: any = ["#2a9e96", "#c58c2a", "#df6d62", "#78a94b", "#74868a"];
+    var h = String(type || "related").split("").reduce(function(a: any, c: any) { return a * 31 + c.charCodeAt(0); }, 7);
     return palette[Math.abs(h) % palette.length];
   }
 
   /* ═══════════════════════════════════════════════════════════════
      Export
      ═══════════════════════════════════════════════════════════════ */
-  window.Graph2D = new Graph2D();
+  window.Graph2D = new (Graph2D as any)();
 })();

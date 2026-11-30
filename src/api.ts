@@ -35,7 +35,7 @@ const atom = require('./atom');
  * 另外每个能力都允许从 deps 注入实现（deps.resummarizeMemory / deps.personalizedPageRank），
  * 便于离线单测，也让宿主可以选择性覆盖。
  */
-function tryRequire(id) {
+function tryRequire(id: any) {
   try {
     return require(id);
   } catch {
@@ -63,18 +63,18 @@ const REGISTRY = new WeakMap();
 
 // ── 通用小工具（对应 upstream core/page_api_modules/utils.py）────────
 
-function num(v, dflt) {
+function num(v: any, dflt: any) {
   // 注意：Number(null) === 0，所以 null/undefined/空串必须先落到默认值
   if (v === null || v === undefined || v === '') return dflt;
   const n = Number(v);
   return Number.isFinite(n) ? n : dflt;
 }
 
-function clamp(v, lo, hi) {
+function clamp(v: any, lo: any, hi: any) {
   return Math.min(hi, Math.max(lo, v));
 }
 
-function clampInt(v, lo, hi, dflt) {
+function clampInt(v: any, lo: any, hi: any, dflt: any) {
   if (v === null || v === undefined || v === '') return dflt;
   const n = Number(v);
   if (!Number.isFinite(n)) return dflt;
@@ -82,7 +82,7 @@ function clampInt(v, lo, hi, dflt) {
 }
 
 /** upstream PageApiUtils.optional_text */
-function optionalText(v) {
+function optionalText(v: any) {
   if (v === null || v === undefined) return null;
   const text = String(v).trim();
   if (!text) return null;
@@ -90,11 +90,11 @@ function optionalText(v) {
   return text;
 }
 
-function isPlainObject(v) {
+function isPlainObject(v: any) {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 }
 
-function parseJson(text, dflt) {
+function parseJson(text: any, dflt: any) {
   if (typeof text !== 'string' || !text) return dflt;
   try {
     const parsed = JSON.parse(text);
@@ -104,18 +104,18 @@ function parseJson(text, dflt) {
   }
 }
 
-function safeJsonDict(v) {
+function safeJsonDict(v: any) {
   if (isPlainObject(v)) return v;
   const parsed = parseJson(v, {});
   return isPlainObject(parsed) ? parsed : {};
 }
 
-function pad2(n) {
+function pad2(n: any) {
   return n < 10 ? `0${n}` : String(n);
 }
 
 /** 秒级时间戳 → "YYYY-MM-DD HH:mm:ss"（本地时区，前端直接展示）。 */
-function fmtTime(sec) {
+function fmtTime(sec: any) {
   const n = Number(sec);
   if (!Number.isFinite(n) || n <= 0) return '--';
   const d = new Date(n * 1000);
@@ -123,14 +123,14 @@ function fmtTime(sec) {
     + `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 
-function escapeLike(token) {
+function escapeLike(token: any) {
   return String(token).replace(/[%_\\]/g, '');
 }
 
 // ── 类型/状态/重要性映射（upstream 文档型 ↔ 本地 atom 型）─────────────
 
 /** 本地 atom_type → 看板展示用的上游 doc type。 */
-const DOC_TYPE_BY_ATOM = Object.freeze({
+const DOC_TYPE_BY_ATOM: Record<string, any> = Object.freeze({
   factual: 'FACTUAL',
   episodic: 'EPISODIC',
   preference: 'PREFERENCE',
@@ -140,7 +140,7 @@ const DOC_TYPE_BY_ATOM = Object.freeze({
 });
 
 /** 上游 doc type → 本地 atom_type（type 过滤/更新都用它）。 */
-function atomTypeFromDocType(value) {
+function atomTypeFromDocType(value: any) {
   const raw = String(value || '').trim().toUpperCase();
   if (!raw) return null;
   switch (raw) {
@@ -169,7 +169,7 @@ function atomTypeFromDocType(value) {
   }
 }
 
-function docTypeOf(atomType) {
+function docTypeOf(atomType: any) {
   return DOC_TYPE_BY_ATOM[String(atomType || '').toLowerCase()] || String(atomType || 'GENERAL').toUpperCase();
 }
 
@@ -178,7 +178,7 @@ function docTypeOf(atomType) {
  * → 看板的三档状态词（active/archived/deleted，前端过滤器与 pill 只认这三个）。
  * 真实 atom 状态保留在 metadata.atom_status 与详情里。
  */
-const DISPLAY_STATUS_BY_ATOM = Object.freeze({
+const DISPLAY_STATUS_BY_ATOM: Record<string, any> = Object.freeze({
   active: 'active',
   dormant: 'archived',
   superseded: 'archived',
@@ -186,12 +186,12 @@ const DISPLAY_STATUS_BY_ATOM = Object.freeze({
   forgotten: 'deleted',
 });
 
-function displayStatusOf(dbStatus) {
+function displayStatusOf(dbStatus: any) {
   return DISPLAY_STATUS_BY_ATOM[String(dbStatus || '').toLowerCase()] || String(dbStatus || 'active');
 }
 
 /** 展示状态 → 本地库中可能命中的状态数组（过滤器用）。 */
-function dbStatusesForDisplay(status) {
+function dbStatusesForDisplay(status: any) {
   const raw = String(status || '').trim().toLowerCase();
   if (!raw || raw === 'all') return [];
   if (raw === 'active') return ['active'];
@@ -201,7 +201,7 @@ function dbStatusesForDisplay(status) {
 }
 
 /** 展示状态 → 写库状态（更新接口用）。 */
-function dbStatusForDisplay(status) {
+function dbStatusForDisplay(status: any) {
   const raw = String(status || '').trim().toLowerCase();
   if (!raw) return null;
   if (raw === 'active') return atom.AtomStatus.ACTIVE;
@@ -211,7 +211,7 @@ function dbStatusForDisplay(status) {
 }
 
 /** upstream utils.importance_to_display：0-1 → 0-10 展示值。 */
-function importanceToDisplay(value) {
+function importanceToDisplay(value: any) {
   let parsed = Number(value);
   if (!Number.isFinite(parsed)) parsed = 0.5;
   if (parsed <= 1) parsed *= 10;
@@ -219,7 +219,7 @@ function importanceToDisplay(value) {
 }
 
 /** upstream MemoryHandler._normalize_importance_update：入参 → 0-1 存储值。 */
-function normalizeImportanceUpdate(value, valueScale = 'auto') {
+function normalizeImportanceUpdate(value: any, valueScale: any = 'auto') {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) throw new HttpError(400, '重要性必须是数字');
   const scale = String(valueScale || 'auto').trim().toLowerCase();
@@ -237,9 +237,9 @@ function normalizeImportanceUpdate(value, valueScale = 'auto') {
 }
 
 /** upstream PageApiUtils._normalize_edit_list（topics / key_facts）。 */
-function normalizeEditList(value, field) {
+function normalizeEditList(value: any, field: any) {
   if (!Array.isArray(value)) throw new HttpError(400, `${field} 必须是字符串列表`);
-  const out = [];
+  const out: any = [];
   const seen = new Set();
   for (const item of value) {
     if (typeof item !== 'string') throw new HttpError(400, `${field} 必须是字符串列表`);
@@ -253,10 +253,10 @@ function normalizeEditList(value, field) {
 }
 
 /** upstream PageApiUtils.append_update_history（最多保留 20 条）。 */
-function appendUpdateHistory(metadata, { field, oldValue, newValue, reason, timestamp }: any) {
+function appendUpdateHistory(metadata: any, { field, oldValue, newValue, reason, timestamp }: any) {
   const history = Array.isArray(metadata.update_history) ? metadata.update_history : [];
-  const next = history.slice(-19).filter((item) => isPlainObject(item));
-  const short = (v) => {
+  const next = history.slice(-19).filter((item: any) => isPlainObject(item));
+  const short = (v: any) => {
     const text = String(v === null || v === undefined ? '' : v).replace(/\s+/g, ' ');
     return text.length <= 64 ? text : `${text.slice(0, 61)}...`;
   };
@@ -275,14 +275,14 @@ function appendUpdateHistory(metadata, { field, oldValue, newValue, reason, time
 
 class HttpError extends Error {
   [key: string]: any;
-  constructor(status, message) {
+  constructor(status: any, message: any) {
     super(message);
     this.name = 'HttpError';
     this.status = status;
   }
 }
 
-function sendJson(res, status, payload) {
+function sendJson(res: any, status: any, payload: any) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
@@ -293,31 +293,31 @@ function sendJson(res, status, payload) {
   res.end(body);
 }
 
-function sendOk(res, data) {
+function sendOk(res: any, data: any) {
   sendJson(res, 200, { ok: true, data: data === undefined ? null : data });
 }
 
-function sendFail(res, status, error) {
+function sendFail(res: any, status: any, error: any) {
   sendJson(res, status, { ok: false, error: String(error || '请求失败') });
 }
 
 // ── 请求体读取（带大小上限 + try/catch）──────────────────────
 
-function readBody(req) {
-  return new Promise((resolve, reject) => {
+function readBody(req: any) {
+  return new Promise((resolve: any, reject: any) => {
     if (req.method === 'GET' || req.method === 'HEAD') {
       resolve(Buffer.alloc(0));
       return;
     }
-    const chunks = [];
+    const chunks: any = [];
     let size = 0;
     let settled = false;
-    const done = (fn, arg) => {
+    const done = (fn: any, arg: any) => {
       if (settled) return;
       settled = true;
       fn(arg);
     };
-    req.on('data', (chunk) => {
+    req.on('data', (chunk: any) => {
       if (settled) return;
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
@@ -327,15 +327,15 @@ function readBody(req) {
       chunks.push(Buffer.from(chunk));
     });
     req.on('end', () => done(resolve, Buffer.concat(chunks)));
-    req.on('error', (err) => done(reject, err));
+    req.on('error', (err: any) => done(reject, err));
     req.on('aborted', () => done(reject, new HttpError(400, '请求已中断')));
   });
 }
 
-async function readJsonBody(req) {
+async function readJsonBody(req: any) {
   const buf: any = await readBody(req);
   if (!buf.length) return {};
-  let parsed;
+  let parsed: any;
   try {
     parsed = JSON.parse(buf.toString('utf8'));
   } catch {
@@ -347,7 +347,7 @@ async function readJsonBody(req) {
 
 // ── 静态资源 ────────────────────────────────────────────────
 
-const MIME = Object.freeze({
+const MIME: Record<string, any> = Object.freeze({
   '.html': 'text/html; charset=utf-8',
   '.htm': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -370,7 +370,7 @@ const MIME = Object.freeze({
   '.webmanifest': 'application/manifest+json',
 });
 
-function contentTypeFor(filePath) {
+function contentTypeFor(filePath: any) {
   const ext = path.extname(filePath).toLowerCase();
   return MIME[ext] || 'application/octet-stream';
 }
@@ -381,11 +381,11 @@ function contentTypeFor(filePath) {
  * @param {string} relPath - 已去掉 basePath 的相对路径（可能含 ../、%2e%2e 等）
  * @returns {string} 绝对路径
  */
-function resolveWebPath(relPath) {
+function resolveWebPath(relPath: any) {
   const raw = String(relPath || '');
   // 显式拒绝 NUL 与 Windows 盘符 / UNC 形式
   if (raw.includes('\0')) throw new HttpError(400, '非法路径');
-  let decoded;
+  let decoded: any;
   try {
     decoded = decodeURIComponent(raw);
   } catch {
@@ -406,7 +406,7 @@ function resolveWebPath(relPath) {
   return target;
 }
 
-function statOrNull(target) {
+function statOrNull(target: any) {
   try {
     return fs.statSync(target);
   } catch {
@@ -414,7 +414,7 @@ function statOrNull(target) {
   }
 }
 
-async function serveStatic(req, res, relPath) {
+async function serveStatic(req: any, res: any, relPath: any) {
   const method = req.method;
   if (method !== 'GET' && method !== 'HEAD') {
     res.writeHead(405, { allow: 'GET, HEAD', 'content-type': 'text/plain; charset=utf-8' });
@@ -432,7 +432,7 @@ async function serveStatic(req, res, relPath) {
     sendFail(res, 404, '资源不存在');
     return;
   }
-  const headers = {
+  const headers: any = {
     'content-type': contentTypeFor(target),
     'content-length': stat.size,
     'cache-control': 'no-cache',
@@ -443,10 +443,10 @@ async function serveStatic(req, res, relPath) {
     res.end();
     return;
   }
-  let body;
+  let body: any;
   try {
     body = fs.readFileSync(target);
-  } catch (err) {
+  } catch (err: any) {
     sendFail(res, 500, `读取静态资源失败: ${err && err.message}`);
     return;
   }
@@ -456,17 +456,17 @@ async function serveStatic(req, res, relPath) {
 
 // ── 记忆行 → 看板文档结构 ────────────────────────────────────
 
-function metaOf(row) {
+function metaOf(row: any) {
   return safeJsonDict(row.meta || row.metadata);
 }
 
-function entitiesOf(row) {
+function entitiesOf(row: any) {
   const parsed = parseJson(row.entities, []);
   return Array.isArray(parsed) ? parsed : [];
 }
 
 /** 组装 upstream 风格的 metadata（前端 memory-page / peek-panel 直接消费）。 */
-function docMetadata(row) {
+function docMetadata(row: any) {
   const meta = metaOf(row);
   return {
     ...meta,
@@ -498,7 +498,7 @@ function docMetadata(row) {
 }
 
 /** 列表项（upstream memory_handler.list_memories 的 item 结构）。 */
-function docItem(row) {
+function docItem(row: any) {
   return {
     id: Number(row.id),
     doc_id: String(row.id),
@@ -509,14 +509,14 @@ function docItem(row) {
   };
 }
 
-function connOf(deps) {
+function connOf(deps: any) {
   const raw = deps && deps.db;
   if (raw && typeof raw.prepare === 'function') return raw; // 直接给 DatabaseSync
   if (raw && raw.db && typeof raw.db.prepare === 'function') return raw.db; // openDb() 的返回值
   throw new HttpError(503, '数据库未就绪');
 }
 
-function dbPathOf(deps) {
+function dbPathOf(deps: any) {
   const raw = deps && deps.db;
   if (raw && typeof raw.path === 'string') return raw.path;
   if (deps && deps.cfg && deps.cfg.dbPath) return deps.cfg.dbPath;
@@ -525,7 +525,7 @@ function dbPathOf(deps) {
 
 // ── 记忆查询（db.js 的 listMemories 没有关键词过滤，这里同样 hydration 铺开）──
 
-const SORT_SQL = Object.freeze({
+const SORT_SQL: Record<string, any> = Object.freeze({
   created_desc: 'created_at DESC, id DESC',
   created_asc: 'created_at ASC, id ASC',
   updated_desc: 'updated_at DESC, id DESC',
@@ -535,14 +535,14 @@ const SORT_SQL = Object.freeze({
   type_asc: 'atom_type ASC, created_at DESC',
 });
 
-function sortSqlFor(key) {
+function sortSqlFor(key: any) {
   const raw = String(key || '').trim().toLowerCase();
   return SORT_SQL[raw] || SORT_SQL.created_desc;
 }
 
-function buildMemoryWhere(conn, { sessionId, keyword, status, atomType }: any) {
-  const where = [];
-  const args = [];
+function buildMemoryWhere(conn: any, { sessionId, keyword, status, atomType }: any) {
+  const where: any = [];
+  const args: any = [];
   if (sessionId) {
     where.push('session_id = ?');
     args.push(sessionId);
@@ -568,7 +568,7 @@ function buildMemoryWhere(conn, { sessionId, keyword, status, atomType }: any) {
       const hits = ftsQuery ? dbm.searchFts(conn, ftsQuery, 500) : [];
       if (hits.length) {
         where.push(`id IN (${hits.map(() => '?').join(',')})`);
-        args.push(...hits.map((h) => h.id));
+        args.push(...hits.map((h: any) => h.id));
       } else {
         // 兜底：FTS 无命中时按子串匹配原文
         where.push('(content LIKE ? OR raw_quote LIKE ?)');
@@ -580,19 +580,19 @@ function buildMemoryWhere(conn, { sessionId, keyword, status, atomType }: any) {
   return { sql: where.length ? `WHERE ${where.join(' AND ')}` : '', args };
 }
 
-function queryMemoriesPage(conn, opts) {
+function queryMemoriesPage(conn: any, opts: any) {
   const { sql, args } = buildMemoryWhere(conn, opts);
   const total = Number(conn.prepare(`SELECT COUNT(*) AS c FROM memories ${sql}`).get(...args).c || 0);
   const rows = conn.prepare(
     `SELECT * FROM memories ${sql} ORDER BY ${opts.orderSql} LIMIT ? OFFSET ?`,
   ).all(...args, opts.limit, opts.offset);
-  return { total, rows: rows.map((r) => dbm.hydrate(r)) };
+  return { total, rows: rows.map((r: any) => dbm.hydrate(r)) };
 }
 
 // ── 图谱快照（结构对齐 upstream storage/graph_store_snapshot.py）──────────
 
-function graphCounts(conn) {
-  const one = (sql, ...args) => Number((conn.prepare(sql).get(...args) || {}).c || 0);
+function graphCounts(conn: any) {
+  const one = (sql: any, ...args: any[]) => Number((conn.prepare(sql).get(...args) || {}).c || 0);
   return {
     graph_nodes: one('SELECT COUNT(*) AS c FROM graph_nodes'),
     graph_edges: one("SELECT COUNT(*) AS c FROM graph_edges WHERE status = 'active'"),
@@ -602,7 +602,7 @@ function graphCounts(conn) {
 
 /* 以下是快照的字段映射：LIKE 子图与 PPR 子图共用，保证前端 verbatim 拿到的结构完全一致。 */
 
-function nodeObjOf(row) {
+function nodeObjOf(row: any) {
   return {
     id: Number(row.id),
     key: row.node_key,
@@ -617,7 +617,7 @@ function nodeObjOf(row) {
   };
 }
 
-function edgeObjOf(row) {
+function edgeObjOf(row: any) {
   return {
     id: Number(row.id),
     key: row.edge_key,
@@ -632,7 +632,7 @@ function edgeObjOf(row) {
   };
 }
 
-function entryObjOf(row, nodeIds) {
+function entryObjOf(row: any, nodeIds: any) {
   return {
     id: Number(row.id),
     memory_id: Number(row.source_memory_id),
@@ -652,8 +652,8 @@ function entryObjOf(row, nodeIds) {
  * 补 degree/weight/entry_count/memory_count 聚合，并按条目+边反查涉及到的记忆摘要。
  * @returns {{nodes:Array, edges:Array, entries:Array, memories:Array}}
  */
-function shapeSnapshot(conn, { nodes, edges, entries, memoryIds }: any) {
-  const nodeById = new Map<any, any>(nodes.map((n) => [n.id, n]));
+function shapeSnapshot(conn: any, { nodes, edges, entries, memoryIds }: any) {
+  const nodeById = new Map<any, any>(nodes.map((n: any) => [n.id, n]));
 
   for (const edge of edges) {
     const src = nodeById.get(edge.source);
@@ -698,19 +698,19 @@ function shapeSnapshot(conn, { nodes, edges, entries, memoryIds }: any) {
   }
   for (const node of nodes) {
     node.memory_count = entries
-      .filter((entry) => entry.node_ids.includes(node.id))
-      .map((entry) => entry.memory_id)
-      .filter((v, i, arr) => arr.indexOf(v) === i).length;
+      .filter((entry: any) => entry.node_ids.includes(node.id))
+      .map((entry: any) => entry.memory_id)
+      .filter((v: any, i: any, arr: any) => arr.indexOf(v) === i).length;
   }
 
-  const seeds = [...new Set([
-    ...(memoryIds || []).map((v) => Number(v)).filter((n) => Number.isFinite(n)),
+  const seeds: any = [...new Set([
+    ...(memoryIds || []).map((v: any) => Number(v)).filter((n: any) => Number.isFinite(n)),
     ...aggregates.keys(),
   ])];
   const memoryRows = seeds.length
     ? conn.prepare(`SELECT * FROM memories WHERE id IN (${seeds.map(() => '?').join(',')})`).all(...seeds)
     : [];
-  const memories = memoryRows.map((row) => {
+  const memories = memoryRows.map((row: any) => {
     const meta = metaOf(row);
     const agg = aggregates.get(Number(row.id));
     return {
@@ -735,12 +735,12 @@ function shapeSnapshot(conn, { nodes, edges, entries, memoryIds }: any) {
  * memories → graph_entries → graph_entry_nodes → graph_nodes → 节点间 active 边 → 记忆聚合。
  * @returns {{nodes:Array, edges:Array, entries:Array, memories:Array}}
  */
-function buildSubgraphSnapshot(conn, memoryIds, options: any = {}) {
+function buildSubgraphSnapshot(conn: any, memoryIds: any, options: any = {}) {
   const limitEntries = clampInt(options.limitEntries, 1, 200, 20);
   const limitNodes = clampInt(options.limitNodes, 1, 200, 20);
   const limitEdges = clampInt(options.limitEdges, 1, 400, 30);
-  const ids = [...new Set((memoryIds || []).map((v) => Number(v)).filter((n) => Number.isFinite(n)))];
-  const empty = { nodes: [], edges: [], entries: [], memories: [] };
+  const ids: any = [...new Set((memoryIds || []).map((v: any) => Number(v)).filter((n: any) => Number.isFinite(n)))];
+  const empty: any = { nodes: [], edges: [], entries: [], memories: [] };
   if (!ids.length) return empty;
 
   const ph = ids.map(() => '?').join(',');
@@ -748,9 +748,9 @@ function buildSubgraphSnapshot(conn, memoryIds, options: any = {}) {
     `SELECT * FROM graph_entries WHERE source_memory_id IN (${ph}) ORDER BY id ASC LIMIT ?`,
   ).all(...ids, limitEntries);
 
-  const entryIds = entryRows.map((r) => Number(r.id));
+  const entryIds = entryRows.map((r: any) => Number(r.id));
   const nodeIdsByEntry = new Map();
-  const orderedNodeIds = [];
+  const orderedNodeIds: any = [];
   if (entryIds.length) {
     const ph2 = entryIds.map(() => '?').join(',');
     const links = conn.prepare(
@@ -773,7 +773,7 @@ function buildSubgraphSnapshot(conn, memoryIds, options: any = {}) {
     ).all(...keptNodeIds)
     : [];
 
-  let edgeRows = [];
+  let edgeRows: any = [];
   if (keptNodeIds.length) {
     const marks = keptNodeIds.map(() => '?').join(',');
     edgeRows = conn.prepare(
@@ -786,15 +786,15 @@ function buildSubgraphSnapshot(conn, memoryIds, options: any = {}) {
 
   const nodes = nodeRows.map(nodeObjOf);
   const edges = edgeRows
-    .filter((row) => keptSet.has(Number(row.source_node_id)) && keptSet.has(Number(row.target_node_id)))
+    .filter((row: any) => keptSet.has(Number(row.source_node_id)) && keptSet.has(Number(row.target_node_id)))
     .map(edgeObjOf);
 
   const entries = entryRows
-    .map((row) => entryObjOf(
+    .map((row: any) => entryObjOf(
       row,
-      (nodeIdsByEntry.get(Number(row.id)) || []).filter((nid) => keptSet.has(nid)),
+      (nodeIdsByEntry.get(Number(row.id)) || []).filter((nid: any) => keptSet.has(nid)),
     ))
-    .filter((entry) => entry.node_ids.length > 0 || entry.entry_type === 'summary');
+    .filter((entry: any) => entry.node_ids.length > 0 || entry.entry_type === 'summary');
 
   return shapeSnapshot(conn, { nodes, edges, entries, memoryIds: ids });
 }
@@ -805,16 +805,16 @@ function buildSubgraphSnapshot(conn, memoryIds, options: any = {}) {
  * 之前 `full_graph` 只是把 limit 从 24/80/120 抬到 80/80/120，几千条记忆也只看得到
  * 几十个节点。这里给真正的全量路径，上限由调用方给（默认 3000 节点 / 12000 边）。
  */
-function buildFullGraphSnapshot(conn, options: any = {}) {
+function buildFullGraphSnapshot(conn: any, options: any = {}) {
   const limitNodes = clampInt(options.limitNodes, 1, 6000, 3000);
   const limitEdges = clampInt(options.limitEdges, 1, 40000, 12000);
   const limitMemories = clampInt(options.limitMemories, 1, 5000, 1000);
 
   const nodeRows = conn.prepare('SELECT * FROM graph_nodes ORDER BY id ASC LIMIT ?').all(limitNodes);
-  const keptIds = nodeRows.map((row) => Number(row.id)).filter((n) => Number.isFinite(n));
+  const keptIds = nodeRows.map((row: any) => Number(row.id)).filter((n: any) => Number.isFinite(n));
   const keptSet = new Set(keptIds);
 
-  let edgeRows = [];
+  let edgeRows: any = [];
   if (keptIds.length) {
     const marks = keptIds.map(() => '?').join(',');
     edgeRows = conn.prepare(
@@ -827,17 +827,17 @@ function buildFullGraphSnapshot(conn, options: any = {}) {
 
   const nodes = nodeRows.map(nodeObjOf);
   const edges = edgeRows
-    .filter((row) => keptSet.has(Number(row.source_node_id)) && keptSet.has(Number(row.target_node_id)))
+    .filter((row: any) => keptSet.has(Number(row.source_node_id)) && keptSet.has(Number(row.target_node_id)))
     .map(edgeObjOf);
   const memoryIds = [...new Set(edgeRows
-    .map((row) => Number(row.source_memory_id))
-    .filter((n) => Number.isFinite(n)))].slice(0, limitMemories);
+    .map((row: any) => Number(row.source_memory_id))
+    .filter((n: any) => Number.isFinite(n)))].slice(0, limitMemories);
 
   return shapeSnapshot(conn, { nodes, edges, entries: [], memoryIds });
 }
 
 /** PPR 分值表归一化：接受 Map<number,number> 或 {id: score} 普通对象。 */
-function toRankMap(raw) {
+function toRankMap(raw: any) {
   if (!raw) return null;
   if (raw instanceof Map) {
     const out = new Map();
@@ -869,18 +869,18 @@ function toRankMap(raw) {
  * @param {import('node:sqlite').DatabaseSync} conn
  * @param {{memoryIds:number[], nodeRank:Map<number,number>, limits:{limitNodes:number,limitEdges:number,limitEntries:number}}} opts
  */
-function buildPprSnapshot(conn, { memoryIds, nodeRank, limits }: any) {
+function buildPprSnapshot(conn: any, { memoryIds, nodeRank, limits }: any) {
   const limitNodes = clampInt(limits && limits.limitNodes, 1, 200, 48);
   const limitEdges = clampInt(limits && limits.limitEdges, 1, 400, 72);
   const limitEntries = clampInt(limits && limits.limitEntries, 1, 200, 36);
-  const empty = { nodes: [], edges: [], entries: [], memories: [] };
+  const empty: any = { nodes: [], edges: [], entries: [], memories: [] };
   const rank = toRankMap(nodeRank);
   if (!rank || !rank.size) return empty;
 
   const rankedNodeIds = [...rank.entries()]
-    .filter(([, score]) => score > 0)
-    .sort((a, b) => b[1] - a[1] || a[0] - b[0])
-    .map(([id]) => id);
+    .filter(([, score]: any) => score > 0)
+    .sort((a: any, b: any) => b[1] - a[1] || a[0] - b[0])
+    .map(([id]: any) => id);
   if (!rankedNodeIds.length) return empty;
 
   // 只取前 limitNodes 个候选（PPR 表可能覆盖全图，这里按需裁剪）
@@ -888,13 +888,13 @@ function buildPprSnapshot(conn, { memoryIds, nodeRank, limits }: any) {
   const nodeRowsById = new Map(
     conn.prepare(`SELECT * FROM graph_nodes WHERE id IN (${candidateIds.map(() => '?').join(',')})`)
       .all(...candidateIds)
-      .map((row) => [Number(row.id), row]),
+      .map((row: any) => [Number(row.id), row]),
   );
   const nodes = candidateIds
-    .map((id) => nodeRowsById.get(id))
+    .map((id: any) => nodeRowsById.get(id))
     .filter(Boolean)
     .map(nodeObjOf);
-  const keptSet = new Set(nodes.map((n) => n.id));
+  const keptSet = new Set(nodes.map((n: any) => n.id));
   if (!nodes.length) return empty;
 
   // 边：先按 SQL 权重预取一批（避免全表），再按两端 PPR 分之和重排
@@ -906,13 +906,13 @@ function buildPprSnapshot(conn, { memoryIds, nodeRank, limits }: any) {
         AND source_node_id IN (${nodeMarks}) AND target_node_id IN (${nodeMarks})
       ORDER BY weight DESC, id ASC LIMIT ?`,
   ).all(...keptSet, ...keptSet, preEdgeCap);
-  const rankOf = (id) => num(rank.get(Number(id)), 0);
+  const rankOf = (id: any) => num(rank.get(Number(id)), 0);
   const edges = edgeRows
-    .filter((row) => keptSet.has(Number(row.source_node_id)) && keptSet.has(Number(row.target_node_id)))
-    .map((row) => ({ row, rank: rankOf(row.source_node_id) + rankOf(row.target_node_id) }))
-    .sort((a, b) => (b.rank - a.rank) || (Number(b.row.weight) - Number(a.row.weight)) || (Number(a.row.id) - Number(b.row.id)))
+    .filter((row: any) => keptSet.has(Number(row.source_node_id)) && keptSet.has(Number(row.target_node_id)))
+    .map((row: any) => ({ row, rank: rankOf(row.source_node_id) + rankOf(row.target_node_id) }))
+    .sort((a: any, b: any) => (b.rank - a.rank) || (Number(b.row.weight) - Number(a.row.weight)) || (Number(a.row.id) - Number(b.row.id)))
     .slice(0, limitEdges)
-    .map((item) => edgeObjOf(item.row));
+    .map((item: any) => edgeObjOf(item.row));
 
   // 条目：命中节点的 PPR 分之和降序
   const links = conn.prepare(
@@ -929,29 +929,29 @@ function buildPprSnapshot(conn, { memoryIds, nodeRank, limits }: any) {
     entryRank.set(entryId, num(entryRank.get(entryId), 0) + rankOf(nodeId));
   }
   const rankedEntryIds = [...entryRank.entries()]
-    .sort((a, b) => (b[1] - a[1]) || (a[0] - b[0]))
+    .sort((a: any, b: any) => (b[1] - a[1]) || (a[0] - b[0]))
     .slice(0, Math.max(limitEntries * 2, 40))
-    .map(([id]) => id);
-  let entryRows = [];
+    .map(([id]: any) => id);
+  let entryRows: any = [];
   if (rankedEntryIds.length) {
     const byId = new Map(
       conn.prepare(`SELECT * FROM graph_entries WHERE id IN (${rankedEntryIds.map(() => '?').join(',')})`)
         .all(...rankedEntryIds)
-        .map((row) => [Number(row.id), row]),
+        .map((row: any) => [Number(row.id), row]),
     );
-    entryRows = rankedEntryIds.map((id) => byId.get(id)).filter(Boolean);
+    entryRows = rankedEntryIds.map((id: any) => byId.get(id)).filter(Boolean);
   }
   const entries = entryRows
-    .map((row) => entryObjOf(row, nodesByEntry.get(Number(row.id)) || []))
-    .filter((entry) => entry.node_ids.length > 0 || entry.entry_type === 'summary')
+    .map((row: any) => entryObjOf(row, nodesByEntry.get(Number(row.id)) || []))
+    .filter((entry: any) => entry.node_ids.length > 0 || entry.entry_type === 'summary')
     .slice(0, limitEntries);
 
   return shapeSnapshot(conn, { nodes, edges, entries, memoryIds });
 }
 
 /** 一批记忆命中的图谱节点（PPR 种子）。 */
-function nodeIdsForMemories(conn, memoryIds, cap = 2000) {
-  const ids = [...new Set((memoryIds || []).map((v) => Number(v)).filter((n) => Number.isFinite(n)))];
+function nodeIdsForMemories(conn: any, memoryIds: any, cap: any = 2000) {
+  const ids: any = [...new Set((memoryIds || []).map((v: any) => Number(v)).filter((n: any) => Number.isFinite(n)))];
   if (!ids.length) return [];
   const rows = conn.prepare(
     `SELECT DISTINCT gen.node_id
@@ -961,14 +961,14 @@ function nodeIdsForMemories(conn, memoryIds, cap = 2000) {
       ORDER BY gen.node_id ASC
       LIMIT ?`,
   ).all(...ids, clampInt(cap, 1, 5000, 2000));
-  return rows.map((row) => Number(row.node_id)).filter((n) => Number.isFinite(n));
+  return rows.map((row: any) => Number(row.node_id)).filter((n: any) => Number.isFinite(n));
 }
 
 /**
  * PPR 实现：deps 注入优先，其次 src/graph.js 的导出。
  * `deps.personalizedPageRank === false` 表示显式禁用（宿主选择 / 单测模拟模块缺失）。
  */
-function resolvePprFn(deps) {
+function resolvePprFn(deps: any) {
   if (deps) {
     if (deps.personalizedPageRank === false) return null;
     if (typeof deps.personalizedPageRank === 'function') return deps.personalizedPageRank;
@@ -981,7 +981,7 @@ function resolvePprFn(deps) {
  * 记忆重总结实现：deps 注入优先，其次 src/extract.js 的导出。
  * `deps.resummarizeMemory === false` 表示显式禁用（宿主选择 / 单测模拟模块缺失）。
  */
-function resolveResummarizeFn(deps) {
+function resolveResummarizeFn(deps: any) {
   if (deps) {
     if (deps.resummarizeMemory === false) return null;
     if (typeof deps.resummarizeMemory === 'function') return deps.resummarizeMemory;
@@ -997,11 +997,11 @@ function resolveResummarizeFn(deps) {
  * PPR 不可用（模块缺失 / 抛错 / 空结果）时 fail-open 回落到原来的 LIKE + 权重排序，
  * 并在 `summary.ranking` 里标出实际口径（'ppr' / 'like'），前端结构保持不变。
  */
-async function graphQueryPayload(ctx, { query, sessionId, limits, limitMemories }: any) {
+async function graphQueryPayload(ctx: any, { query, sessionId, limits, limitMemories }: any) {
   const graphStats = graphCounts(ctx.conn);
-  const filters = { session_id: sessionId, ...limits, limit_memories: limitMemories };
+  const filters: any = { session_id: sessionId, ...limits, limit_memories: limitMemories };
   const recallRes = await recallSearch(ctx.conn, ctx.deps, { query, k: limitMemories, sessionId });
-  const retrievalItems = recallRes.results.map((item) => ({
+  const retrievalItems = recallRes.results.map((item: any) => ({
     memory_id: item.memory_id,
     content: item.content,
     metadata: item.metadata,
@@ -1011,8 +1011,8 @@ async function graphQueryPayload(ctx, { query, sessionId, limits, limitMemories 
     vector_score: item.score_breakdown.vector === undefined ? null : item.score_breakdown.vector,
     score_breakdown: item.score_breakdown,
   }));
-  const matchedMemoryIds = retrievalItems.map((item) => item.memory_id);
-  const base = { enabled: true, mode: 'query', query, filters, retrievalItems };
+  const matchedMemoryIds = retrievalItems.map((item: any) => item.memory_id);
+  const base: any = { enabled: true, mode: 'query', query, filters, retrievalItems };
 
   // ① PPR 排序
   const pprFn = resolvePprFn(ctx.deps);
@@ -1020,11 +1020,11 @@ async function graphQueryPayload(ctx, { query, sessionId, limits, limitMemories 
     // 种子数量按 limitNodes 放大（PPR 会扩散到邻居节点），避免种子过少导致排序退化
     const seedNodeIds = nodeIdsForMemories(ctx.conn, matchedMemoryIds, Math.max(limits.limitNodes * 8, 200));
     if (seedNodeIds.length) {
-      let rank = null;
+      let rank: any = null;
       try {
         const raw = await Promise.resolve(pprFn(ctx.conn, seedNodeIds, { damping: 0.85, iters: 20, limit: 5000 }));
         rank = toRankMap(raw);
-      } catch (err) {
+      } catch (err: any) {
         // fail-open：PPR 是增强项，算不出来不能拖垮图谱页
         rank = null;
         if (ctx.logger && typeof ctx.logger.warn === 'function') {
@@ -1034,14 +1034,14 @@ async function graphQueryPayload(ctx, { query, sessionId, limits, limitMemories 
       if (rank) {
         const snapshot = buildPprSnapshot(ctx.conn, { memoryIds: matchedMemoryIds, nodeRank: rank, limits });
         if (snapshot.nodes.length) {
-          const graphMemoryIds = snapshot.memories.map((m) => Number(m.memory_id));
-          const mergedMemoryIds = [...new Set([...matchedMemoryIds, ...graphMemoryIds])];
+          const graphMemoryIds = snapshot.memories.map((m: any) => Number(m.memory_id));
+          const mergedMemoryIds: any = [...new Set([...matchedMemoryIds, ...graphMemoryIds])];
           return buildGraphViewPayload(snapshot, graphStats, {
             ...base,
             ranking: 'ppr',
             nodeRank: rank,
             seedNodeCount: seedNodeIds.length,
-            matchedNodeIds: snapshot.nodes.map((node) => node.id),
+            matchedNodeIds: snapshot.nodes.map((node: any) => node.id),
             matchedMemoryIds: mergedMemoryIds,
           });
         }
@@ -1052,7 +1052,7 @@ async function graphQueryPayload(ctx, { query, sessionId, limits, limitMemories 
   // ② LIKE 回退：原口径（词面匹配节点 + 命中记忆的条目子图，按边权/度数排序）
   const tokens = tokenizeQuery(query).slice(0, 12);
   const nodeHits = searchNodesByTokens(ctx.conn, tokens, Math.max(8, Math.min(limits.limitNodes, 24)));
-  const matchedNodeIds = nodeHits.map((hit) => hit.id);
+  const matchedNodeIds = nodeHits.map((hit: any) => hit.id);
 
   // 节点命中的记忆也纳入快照（upstream get_entries_for_node_ids 的简化）
   if (matchedNodeIds.length) {
@@ -1081,8 +1081,8 @@ async function graphQueryPayload(ctx, { query, sessionId, limits, limitMemories 
  * 图谱视图负载。移植 upstream PageApiUtils.build_graph_view_payload，
  * 补统计/分类/高亮/检索信息，前端 graph-ui.js 直接消费。
  */
-function buildGraphViewPayload(snapshot, graphStats, opts: any = {}) {
-  const matchedNodeIds = new Set((opts.matchedNodeIds || []).map((v) => Number(v)));
+function buildGraphViewPayload(snapshot: any, graphStats: any, opts: any = {}) {
+  const matchedNodeIds = new Set((opts.matchedNodeIds || []).map((v: any) => Number(v)));
   const retrievalItems = Array.isArray(opts.retrievalItems) ? opts.retrievalItems : [];
   const retrievalLookup = new Map();
   for (const item of retrievalItems) {
@@ -1091,22 +1091,22 @@ function buildGraphViewPayload(snapshot, graphStats, opts: any = {}) {
     }
   }
 
-  const nodeTypeBreakdown = {};
-  const relationBreakdown = {};
-  const nodes = (snapshot.nodes || []).map((node) => {
-    const copy = { ...node, highlighted: matchedNodeIds.has(Number(node.id)) };
+  const nodeTypeBreakdown: any = {};
+  const relationBreakdown: any = {};
+  const nodes = (snapshot.nodes || []).map((node: any) => {
+    const copy: any = { ...node, highlighted: matchedNodeIds.has(Number(node.id)) };
     const type = String(copy.type || 'unknown') || 'unknown';
     nodeTypeBreakdown[type] = (nodeTypeBreakdown[type] || 0) + 1;
     return copy;
   });
-  const edges = (snapshot.edges || []).map((edge) => {
+  const edges = (snapshot.edges || []).map((edge: any) => {
     const relation = String(edge.relation_type || 'related') || 'related';
     relationBreakdown[relation] = (relationBreakdown[relation] || 0) + 1;
     return { ...edge };
   });
-  const entries = (snapshot.entries || []).map((entry) => ({ ...entry }));
-  const memories = (snapshot.memories || []).map((memory) => {
-    const copy = { ...memory };
+  const entries = (snapshot.entries || []).map((entry: any) => ({ ...entry }));
+  const memories = (snapshot.memories || []).map((memory: any) => {
+    const copy: any = { ...memory };
     const retrieval = retrievalLookup.get(Number(copy.memory_id));
     if (retrieval) copy.retrieval = retrieval;
     return copy;
@@ -1117,14 +1117,14 @@ function buildGraphViewPayload(snapshot, graphStats, opts: any = {}) {
    * 期望看到图谱中心性最高的节点，而不是边权之和）。
    */
   const pprRank = opts.nodeRank ? toRankMap(opts.nodeRank) : null;
-  const rankOfNode = (node) => (pprRank ? num(pprRank.get(Number(node.id)), 0) : 0);
-  const topNodes = [...nodes].sort((a, b) => (
+  const rankOfNode = (node: any) => (pprRank ? num(pprRank.get(Number(node.id)), 0) : 0);
+  const topNodes = [...nodes].sort((a: any, b: any) => (
     (pprRank ? (rankOfNode(b) - rankOfNode(a)) : 0)
     || (num(b.weight, 0) - num(a.weight, 0))
     || (num(b.degree, 0) - num(a.degree, 0))
     || String(a.label || '').localeCompare(String(b.label || ''))
   )).slice(0, 8);
-  const topMemories = [...memories].sort((a, b) => (
+  const topMemories = [...memories].sort((a: any, b: any) => (
     (num((b.retrieval || {}).final_score, -1) - num((a.retrieval || {}).final_score, -1))
     || (num(b.entry_count, 0) - num(a.entry_count, 0))
     || (num(b.node_count, 0) - num(a.node_count, 0))
@@ -1154,8 +1154,8 @@ function buildGraphViewPayload(snapshot, graphStats, opts: any = {}) {
   if (opts.ranking === 'ppr') summary.ppr_seed_count = num(opts.seedNodeCount, 0);
 
   const matchedMemoryIds = (opts.matchedMemoryIds && opts.matchedMemoryIds.length)
-    ? opts.matchedMemoryIds.map((v) => Number(v))
-    : retrievalItems.map((item) => Number(item.memory_id)).filter((n) => Number.isFinite(n));
+    ? opts.matchedMemoryIds.map((v: any) => Number(v))
+    : retrievalItems.map((item: any) => Number(item.memory_id)).filter((n: any) => Number.isFinite(n));
 
   return {
     enabled: Boolean(opts.enabled),
@@ -1174,21 +1174,21 @@ function buildGraphViewPayload(snapshot, graphStats, opts: any = {}) {
 }
 
 /** 概览种子：作用域内最近的活跃记忆（对齐 upstream get_graph_snapshot 的 limit_memories 语义）。 */
-function pickSeedMemoryIds(conn, { sessionId, limit }: any) {
-  const where = ["status = 'active'"];
-  const args = [];
+function pickSeedMemoryIds(conn: any, { sessionId, limit }: any) {
+  const where: any = ["status = 'active'"];
+  const args: any = [];
   if (sessionId) {
     where.push('session_id = ?');
     args.push(sessionId);
   }
   return conn.prepare(
     `SELECT id FROM memories WHERE ${where.join(' AND ')} ORDER BY updated_at DESC, id DESC LIMIT ?`,
-  ).all(...args, limit).map((r) => Number(r.id));
+  ).all(...args, limit).map((r: any) => Number(r.id));
 }
 
 /** 用查询词搜图谱节点（upstream search_nodes_by_tokens 的 LIKE 简化版）。 */
-function searchNodesByTokens(conn, tokens, limit) {
-  const out = [];
+function searchNodesByTokens(conn: any, tokens: any, limit: any) {
+  const out: any = [];
   const seen = new Set();
   const stmt = conn.prepare(
     `SELECT id, node_key, node_type, node_value, canonical_value
@@ -1213,11 +1213,11 @@ function searchNodesByTokens(conn, tokens, limit) {
 // ── 召回（优先复用 src/recall.js 的混合召回，缺失时 FTS 兜底）──────────
 
 /** 混合召回命中 → 看板召回结果（上游 recall_handler 的字段名）。 */
-function recallItemOf(hit) {
+function recallItemOf(hit: any) {
   const memory = hit.memory || {};
   const meta = docMetadata(memory);
   const score = clamp(num(hit.score, 0), 0, 1);
-  const breakdown = {};
+  const breakdown: any = {};
   const signals = isPlainObject(hit.signals) ? hit.signals : {};
   for (const [key, value] of Object.entries(signals)) {
     const n = Number(value);
@@ -1249,7 +1249,7 @@ function recallItemOf(hit) {
  * @param {{cfg?:Record<string, any>, logger?:Record<string, any>}} deps
  * @param {{query:string,k:number,sessionId?:string|null}} opts
  */
-async function recallSearch(conn, deps, { query, k, sessionId }: any) {
+async function recallSearch(conn: any, deps: any, { query, k, sessionId }: any) {
   const started = process.hrtime.bigint();
   const trimmed = String(query || '').trim();
   const cfg = (deps && deps.cfg) || {};
@@ -1278,7 +1278,7 @@ async function recallSearch(conn, deps, { query, k, sessionId }: any) {
         engine: 'hybrid',
         diagnostics: (res && res.diagnostics) || null,
       };
-    } catch (err) {
+    } catch (err: any) {
       // 混合召回失败不应该让"召回测试"直接 500：降级并记录
       if (logger && typeof logger.warn === 'function') {
         logger.warn(`[dsh-livingmemory-next] 混合召回失败，退回 FTS: ${(err && err.message) || err}`);
@@ -1286,7 +1286,7 @@ async function recallSearch(conn, deps, { query, k, sessionId }: any) {
     }
   }
 
-  const hits = [];
+  const hits: any = [];
   const seen = new Set();
 
   if (/^\d+$/.test(trimmed)) {
@@ -1311,7 +1311,7 @@ async function recallSearch(conn, deps, { query, k, sessionId }: any) {
   }
 
   const results = hits
-    .map((hit) => {
+    .map((hit: any) => {
       const importance = num(hit.row.importance, 0.5);
       const finalScore = clamp(hit.score * 0.85 + importance * 0.15, 0, 1);
       const meta = docMetadata(hit.row);
@@ -1334,7 +1334,7 @@ async function recallSearch(conn, deps, { query, k, sessionId }: any) {
         },
       };
     })
-    .sort((a, b) => b.similarity_score - a.similarity_score)
+    .sort((a: any, b: any) => b.similarity_score - a.similarity_score)
     .slice(0, k);
 
   const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
@@ -1351,20 +1351,20 @@ async function recallSearch(conn, deps, { query, k, sessionId }: any) {
 
 // ── 统计（upstream StatsHandler.get_stats）────────────────────────────
 
-function statsPayload(conn, deps) {
+function statsPayload(conn: any, deps: any) {
   const base = dbm.stats(conn);
   const statusRows = conn.prepare('SELECT status, COUNT(*) AS c FROM memories GROUP BY status').all();
-  const statusBreakdown = { active: 0, archived: 0, deleted: 0 };
+  const statusBreakdown: any = { active: 0, archived: 0, deleted: 0 };
   for (const row of statusRows) {
     const key = displayStatusOf(row.status);
     statusBreakdown[key] = (statusBreakdown[key] || 0) + Number(row.c || 0);
   }
 
   const typeRows = conn.prepare('SELECT atom_type, COUNT(*) AS c FROM memories GROUP BY atom_type').all();
-  const atomBreakdown = {};
+  const atomBreakdown: any = {};
   for (const row of typeRows) atomBreakdown[row.atom_type] = Number(row.c || 0);
 
-  const distribution = {};
+  const distribution: any = {};
   for (let i = 0; i < 10; i += 1) distribution[`${i}-${i + 1}`] = 0;
   const importances = conn.prepare('SELECT importance FROM memories').all();
   for (const row of importances) {
@@ -1376,7 +1376,7 @@ function statsPayload(conn, deps) {
   const sessionRows = conn.prepare(
     'SELECT session_id, message_count FROM sessions ORDER BY last_active_at DESC LIMIT 50',
   ).all();
-  const sessions = {};
+  const sessions: any = {};
   for (const row of sessionRows) sessions[row.session_id] = Number(row.message_count || 0);
 
   const graph = graphCounts(conn);
@@ -1409,7 +1409,7 @@ function statsPayload(conn, deps) {
     graph_edges: graph.graph_edges,
     graph_entries: graph.graph_entries,
     sessions,
-    recent_sessions: sessionRows.map((row) => ({
+    recent_sessions: sessionRows.map((row: any) => ({
       session_id: row.session_id,
       message_count: Number(row.message_count || 0),
     })),
@@ -1426,7 +1426,7 @@ function statsPayload(conn, deps) {
  * 模板目录：优先复用 src/prompts.js 的 PROMPT_REGISTRY / PROMPT_CATEGORIES（与抽取、注入链路同源），
  * 该模块不可用时退回本文件里的最小内置目录，保证看板不空白。
  */
-const PROMPT_CATEGORIES_FALLBACK = Object.freeze({
+const PROMPT_CATEGORIES_FALLBACK: Record<string, any> = Object.freeze({
   memory_processing: {
     name: '记忆处理',
     name_en: 'Memory processing',
@@ -1447,7 +1447,7 @@ const PROMPT_CATEGORIES_FALLBACK = Object.freeze({
   },
 });
 
-const PROMPT_CATALOG_FALLBACK = Object.freeze([
+const PROMPT_CATALOG_FALLBACK: readonly any[] = Object.freeze([
   {
     id: 'private_chat_prompt',
     category: 'memory_processing',
@@ -1482,7 +1482,7 @@ const PROMPT_CATALOG_FALLBACK = Object.freeze([
   },
 ]);
 
-const PROMPT_DEFAULT_FALLBACK = Object.freeze({
+const PROMPT_DEFAULT_FALLBACK: Record<string, any> = Object.freeze({
   private_chat_prompt: '（src/prompts.js 不可用时的占位模板）请总结下面的对话并输出 JSON。\n{conversation}',
   memory_system_prompt_base: '你是 LivingMemory 记忆处理器。不要臆造对话中不存在的信息。',
   memory_injection_header: '以下是检索到的历史记忆，仅供参考；若与当前对话冲突，以当前对话为准。',
@@ -1490,7 +1490,7 @@ const PROMPT_DEFAULT_FALLBACK = Object.freeze({
 });
 
 /** 上游 PROMPT_REGISTRY 里的说明文案（registry 本身只带 id/name/category/variables）。 */
-const PROMPT_NOTES = Object.freeze({
+const PROMPT_NOTES: Record<string, any> = Object.freeze({
   group_chat_prompt: {
     name_en: 'Group chat memory prompt',
     description: '群聊场景下总结对话历史、提取结构化记忆的提示词模板',
@@ -1539,7 +1539,7 @@ function promptCategoriesList() {
   const source: Record<string, any> = promptsModule && isPlainObject(promptsModule.PROMPT_CATEGORIES)
     ? promptsModule.PROMPT_CATEGORIES
     : PROMPT_CATEGORIES_FALLBACK;
-  return Object.entries(source).map(([id, info]) => ({
+  return Object.entries(source).map(([id, info]: any) => ({
     id,
     name: (info && info.name) || id,
     name_en: (info && info.name_en) || (PROMPT_NOTES[id] || {}).name_en || id,
@@ -1554,7 +1554,7 @@ function promptCatalogList() {
     ? promptsModule.PROMPT_REGISTRY
     : null;
   if (registry) {
-    return Object.entries(registry).map(([id, info]) => {
+    return Object.entries(registry).map(([id, info]: any) => {
       const notes = PROMPT_NOTES[id] || {};
       return {
         id,
@@ -1568,7 +1568,7 @@ function promptCatalogList() {
       };
     });
   }
-  return PROMPT_CATALOG_FALLBACK.map((entry) => ({
+  return PROMPT_CATALOG_FALLBACK.map((entry: any) => ({
     ...entry,
     description: (PROMPT_NOTES[entry.id] || {}).description || '',
     description_en: (PROMPT_NOTES[entry.id] || {}).description_en || '',
@@ -1576,13 +1576,13 @@ function promptCatalogList() {
   }));
 }
 
-function promptsOverrideMap(conn) {
+function promptsOverrideMap(conn: any) {
   const row = conn.prepare('SELECT value FROM meta WHERE key = ?').get(META_PROMPTS_KEY);
   const parsed = row ? parseJson(row.value, {}) : {};
   return isPlainObject(parsed) ? parsed : {};
 }
 
-function savePromptsOverrideMap(conn, map) {
+function savePromptsOverrideMap(conn: any, map: any) {
   const value = JSON.stringify(map || {});
   conn.prepare(
     `INSERT INTO meta(key, value) VALUES(?, ?)
@@ -1591,7 +1591,7 @@ function savePromptsOverrideMap(conn, map) {
 }
 
 /** 内置默认内容（不含用户覆盖）。 */
-function defaultPromptContent(id) {
+function defaultPromptContent(id: any) {
   if (promptsModule && typeof promptsModule.getPrompt === 'function') {
     try {
       const content = promptsModule.getPrompt(id);
@@ -1604,13 +1604,13 @@ function defaultPromptContent(id) {
 }
 
 /** 生效内容 = meta 覆盖（若有）否则内置默认。 */
-function promptContent(conn, id) {
+function promptContent(conn: any, id: any) {
   const overrides = promptsOverrideMap(conn);
   if (typeof overrides[id] === 'string') return overrides[id];
   return defaultPromptContent(id);
 }
 
-function promptEntry(entry, overrides) {
+function promptEntry(entry: any, overrides: any) {
   const override = overrides[entry.id];
   return {
     id: entry.id,
@@ -1626,13 +1626,13 @@ function promptEntry(entry, overrides) {
   };
 }
 
-function findPromptEntry(id) {
-  return promptCatalogList().find((entry) => entry.id === id) || null;
+function findPromptEntry(id: any) {
+  return promptCatalogList().find((entry: any) => entry.id === id) || null;
 }
 
 // ── 整合 / 备份 状态 ─────────────────────────────────────────
 
-function consolidationStatus(conn, cfg) {
+function consolidationStatus(conn: any, cfg: any) {
   const archived = Number(conn.prepare(
     "SELECT COUNT(*) AS c FROM memories WHERE status IN ('dormant','superseded')",
   ).get().c || 0);
@@ -1665,14 +1665,14 @@ function consolidationStatus(conn, cfg) {
  * 手动跑一轮整合（移植 upstream consolidation_handler.run，force 忽略冷却）。
  * 直接复用 src/consolidate.js 的 consolidate(db, cfg, {logger})。
  */
-function runConsolidationNow(conn, cfg, logger) {
+function runConsolidationNow(conn: any, cfg: any, logger: any) {
   if (!consolidateModule || typeof consolidateModule.consolidate !== 'function') {
     throw new HttpError(501, '记忆整合模块 src/consolidate.js 不可用，只能查看状态。');
   }
-  let raw;
+  let raw: any;
   try {
     raw = consolidateModule.consolidate(conn, cfg, { logger: logger || undefined });
-  } catch (err) {
+  } catch (err: any) {
     throw new HttpError(500, `整合执行失败: ${(err && err.message) || err}`);
   }
   const result = isPlainObject(raw) ? raw : {};
@@ -1690,23 +1690,23 @@ function runConsolidationNow(conn, cfg, logger) {
   };
 }
 
-function backupStatus(deps) {
+function backupStatus(deps: any) {
   const dataDir = deps && deps.cfg && deps.cfg.dataDir ? String(deps.cfg.dataDir) : '';
   const backupsDir = dataDir ? path.join(dataDir, 'backups') : '';
-  const backups = [];
+  const backups: any = [];
   if (backupsDir && fs.existsSync(backupsDir)) {
-    let names = [];
+    let names: any = [];
     try {
       names = fs.readdirSync(backupsDir, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name)
+        .filter((entry: any) => entry.isDirectory())
+        .map((entry: any) => entry.name)
         .sort();
     } catch {
       names = [];
     }
     for (const name of names) {
       const dir = path.join(backupsDir, name);
-      let stat = null;
+      let stat: any = null;
       try {
         stat = fs.statSync(dir);
       } catch {
@@ -1714,7 +1714,7 @@ function backupStatus(deps) {
       }
       let fileCount = 0;
       try {
-        fileCount = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile()).length;
+        fileCount = fs.readdirSync(dir, { withFileTypes: true }).filter((e: any) => e.isFile()).length;
       } catch {
         fileCount = 0;
       }
@@ -1741,7 +1741,7 @@ function backupStatus(deps) {
 
 // ── 配置视图（upstream settings_handler 的只读最小移植）────────────────
 
-const CONFIG_GROUPS = Object.freeze([
+const CONFIG_GROUPS: readonly any[] = Object.freeze([
   { key: 'storage', title: '存储', keys: ['dataDir', 'dbPath', 'role'] },
   { key: 'recall', title: '召回', keys: ['autoRecall', 'recallTopK', 'recallTokenBudget', 'recallMinScore', 'recallDedupTurns', 'recallScope', 'injectSource'] },
   { key: 'capture', title: '采集与抽取', keys: ['capture', 'extractTriggerTurns', 'extractMaxBufferChars', 'extractOnCompaction', 'extractTimeoutMs'] },
@@ -1752,35 +1752,35 @@ const CONFIG_GROUPS = Object.freeze([
   { key: 'debug', title: '调试', keys: ['debug'] },
 ]);
 
-function fieldTypeOf(value) {
+function fieldTypeOf(value: any) {
   if (typeof value === 'boolean') return 'bool';
   if (typeof value === 'number') return Number.isInteger(value) ? 'int' : 'float';
   return 'text';
 }
 
-function configSections(cfg) {
-  return CONFIG_GROUPS.map((group) => ({
+function configSections(cfg: any) {
+  return CONFIG_GROUPS.map((group: any) => ({
     key: group.key,
     title: group.title,
     fields: group.keys
-      .filter((key) => Object.prototype.hasOwnProperty.call(cfg || {}, key))
-      .map((key) => ({
+      .filter((key: any) => Object.prototype.hasOwnProperty.call(cfg || {}, key))
+      .map((key: any) => ({
         path: key,
         label: key,
         type: fieldTypeOf(cfg[key]),
         value: cfg[key],
         hint: 'DSH 插件配置项（只读）：如需修改请编辑插件配置后重载。',
       })),
-  })).filter((section) => section.fields.length > 0);
+  })).filter((section: any) => section.fields.length > 0);
 }
 
 // ── 记忆更新（upstream MemoryHandlerUpdateMixin）──────────────────────
 
-const EDITABLE_FIELDS = Object.freeze([
+const EDITABLE_FIELDS: readonly any[] = Object.freeze([
   'content', 'structured', 'status', 'type', 'importance', 'topics', 'key_facts',
 ]);
 
-function readMemoryOr404(conn, id) {
+function readMemoryOr404(conn: any, id: any) {
   const row = conn.prepare('SELECT * FROM memories WHERE id = ?').get(id);
   if (!row) throw new HttpError(404, '记忆不存在');
   return row;
@@ -1793,22 +1793,22 @@ function readMemoryOr404(conn, id) {
  * @param {{field:string, value:*, valueScale:string, reason:string}} change
  * @returns {{memoryId:number, changed:string[]}}
  */
-function applyMemoryUpdate(conn, memoryId, change) {
+function applyMemoryUpdate(conn: any, memoryId: any, change: any) {
   const row = readMemoryOr404(conn, memoryId);
   const meta = metaOf(row);
   const patch: Record<string, any> = {};
-  const changed = [];
+  const changed: any = [];
   const now = dbm.nowSec();
   const reason = String(change.reason || '');
 
-  const record = (field, oldValue, newValue) => {
+  const record = (field: any, oldValue: any, newValue: any) => {
     meta.update_history = appendUpdateHistory(meta, {
       field, oldValue, newValue, reason, timestamp: now,
     });
     changed.push(field);
   };
 
-  const applyScalar = (field, rawValue) => {
+  const applyScalar = (field: any, rawValue: any) => {
     if (field === 'status') {
       const next = dbStatusForDisplay(rawValue);
       if (!next) throw new HttpError(400, '状态必须是 active、archived 或 deleted');
@@ -1894,7 +1894,7 @@ function applyMemoryUpdate(conn, memoryId, change) {
 
 // ── 导出 / 导入（upstream memory_handler_io.py 的简化移植）─────────────
 
-function exportableMemory(row) {
+function exportableMemory(row: any) {
   const meta = metaOf(row);
   return {
     id: Number(row.id),
@@ -1917,14 +1917,14 @@ function exportableMemory(row) {
   };
 }
 
-function csvEscape(value) {
+function csvEscape(value: any) {
   const text = String(value === null || value === undefined ? '' : value);
   return `"${text.replace(/"/g, '""')}"`;
 }
 
-function toCsv(items) {
-  const header = ['id', 'memory_type', 'atom_type', 'content', 'importance', 'status', 'session_id', 'created_at'];
-  const lines = [header.join(',')];
+function toCsv(items: any) {
+  const header: any = ['id', 'memory_type', 'atom_type', 'content', 'importance', 'status', 'session_id', 'created_at'];
+  const lines: any = [header.join(',')];
   for (const item of items) {
     lines.push([
       item.id,
@@ -1940,17 +1940,17 @@ function toCsv(items) {
   return `${lines.join('\n')}\n`;
 }
 
-function parseImportRows(content, format) {
+function parseImportRows(content: any, format: any) {
   const text = String(content || '');
   if (!text.trim()) throw new HttpError(400, '导入内容为空');
   if (format === 'csv') {
     // 极简 CSV：只认表头 content/importance/memory_type/atom_type/status
-    const lines = text.split(/\r?\n/).filter((line) => line.trim());
+    const lines = text.split(/\r?\n/).filter((line: any) => line.trim());
     if (lines.length < 2) return [];
-    const header = lines[0].split(',').map((h) => h.trim().replace(/^"|"$/g, ''));
-    const rows = [];
+    const header = lines[0].split(',').map((h: any) => h.trim().replace(/^"|"$/g, ''));
+    const rows: any = [];
     for (const line of lines.slice(1)) {
-      const cells = [];
+      const cells: any = [];
       let current = '';
       let inQuotes = false;
       for (let i = 0; i < line.length; i += 1) {
@@ -1970,8 +1970,8 @@ function parseImportRows(content, format) {
         }
       }
       cells.push(current);
-      const row = {};
-      header.forEach((key, index) => { row[key] = cells[index]; });
+      const row: any = {};
+      header.forEach((key: any, index: any) => { row[key] = cells[index]; });
       rows.push(row);
     }
     return rows;
@@ -1982,7 +1982,7 @@ function parseImportRows(content, format) {
   throw new HttpError(400, '导入内容必须是记忆数组（或 {memories:[]}）');
 }
 
-function normalizeImportRow(raw) {
+function normalizeImportRow(raw: any) {
   if (!isPlainObject(raw)) return null;
   const content = String(
     raw.content || raw.text || raw.summary || (raw.metadata && raw.metadata.persona_summary) || '',
@@ -2021,15 +2021,15 @@ function normalizeImportRow(raw) {
  * ctx = { conn, deps, cfg, logger, query, body, params, method }。
  * 抛 HttpError 即映射成对应状态码。
  */
-function buildHandlers() {
+function buildHandlers(): Record<string, (...args: any[]) => any> {
   return {
     // ── 统计 ──
-    stats(ctx) {
+    stats(ctx: any) {
       return statsPayload(ctx.conn, ctx.deps);
     },
 
     /** 只读诊断：复用当前连接，绝不写入或清理数据库。 */
-    diag(ctx) {
+    diag(ctx: any) {
       return diagModule.buildDiag({ db: ctx.conn, dbPath: ctx.cfg.dbPath, cfg: ctx.cfg }, {
         backupRoot: ctx.query.get('backup_root') || undefined,
         keep: clampInt(ctx.query.get('keep'), 1, 100, 5),
@@ -2037,7 +2037,7 @@ function buildHandlers() {
     },
 
     // ── 记忆列表 ──
-    listMemories(ctx) {
+    listMemories(ctx: any) {
       const q = ctx.query;
       const page = clampInt(q.get('page'), 1, 1e6, 1);
       const pageSize = clampInt(q.get('page_size'), 1, MAX_PAGE_SIZE, 20);
@@ -2071,14 +2071,14 @@ function buildHandlers() {
     },
 
     // ── 记忆详情（两种入参：/memories/:id 与 /memories/detail?memory_id=）──
-    memoryDetail(ctx) {
+    memoryDetail(ctx: any) {
       const id = resolveMemoryId(ctx);
       const row = readMemoryOr404(ctx.conn, id);
       const meta = docMetadata(row);
       const sourceIds = parseJson(row.source_turns, []);
-      let sourceMessages = [];
+      let sourceMessages: any = [];
       if (Array.isArray(sourceIds) && sourceIds.length) {
-        const ids = sourceIds.map((v) => Number(v)).filter((n) => Number.isFinite(n)).slice(0, 200);
+        const ids = sourceIds.map((v: any) => Number(v)).filter((n: any) => Number.isFinite(n)).slice(0, 200);
         if (ids.length) {
           sourceMessages = ctx.conn.prepare(
             `SELECT id, session_id, role, content, sender_id, sender_name, timestamp
@@ -2119,10 +2119,10 @@ function buildHandlers() {
     },
 
     // ── 更新 ──
-    updateMemory(ctx) {
+    updateMemory(ctx: any) {
       const body = ctx.body || {};
       const id = resolveMemoryId(ctx, body);
-      const change = {
+      const change: any = {
         field: body.field ? String(body.field).trim() : '',
         value: body.value,
         valueScale: body.value_scale,
@@ -2140,27 +2140,27 @@ function buildHandlers() {
     },
 
     // ── 删除 ──
-    deleteMemory(ctx) {
+    deleteMemory(ctx: any) {
       const id = resolveMemoryId(ctx);
       readMemoryOr404(ctx.conn, id);
       removeMemories(ctx.conn, [id]);
-      return { deleted_count: 1, deleted_ids: [id], failed_count: 0, failed_ids: [], message: '记忆已删除' };
+      return { deleted_count: 1, deleted_ids: [id], failed_count: 0, failed_ids: [] as any[], message: '记忆已删除' };
     },
 
-    batchDelete(ctx) {
+    batchDelete(ctx: any) {
       const ids = Array.isArray(ctx.body.memory_ids) ? ctx.body.memory_ids : null;
       if (!ids || !ids.length) throw new HttpError(400, '需要提供记忆 ID 列表');
       const { deleted, failedIds } = removeMemories(ctx.conn, ids);
       return {
         deleted_count: deleted,
-        deleted_ids: ids.filter((v) => !failedIds.includes(v)),
+        deleted_ids: ids.filter((v: any) => !failedIds.includes(v)),
         failed_count: failedIds.length,
         failed_ids: failedIds,
         message: `已删除 ${deleted} 条记忆`,
       };
     },
 
-    batchUpdate(ctx) {
+    batchUpdate(ctx: any) {
       const body = ctx.body || {};
       const ids = Array.isArray(body.memory_ids) ? body.memory_ids : null;
       if (!ids || !ids.length) throw new HttpError(400, '需要提供记忆 ID 列表');
@@ -2170,7 +2170,7 @@ function buildHandlers() {
         throw new HttpError(400, `批量更新不支持字段: ${field}`);
       }
       let updated = 0;
-      const failedIds = [];
+      const failedIds: any = [];
       for (const rawId of ids) {
         const id = Number(rawId);
         try {
@@ -2189,14 +2189,14 @@ function buildHandlers() {
       };
     },
 
-    exportMemories(ctx) {
+    exportMemories(ctx: any) {
       const body = ctx.body || {};
       const format = String(body.format || 'json').toLowerCase() === 'csv' ? 'csv' : 'json';
       const ids = Array.isArray(body.memory_ids) ? body.memory_ids.map(Number).filter(Number.isFinite) : [];
       const rows = ids.length
         ? ctx.conn.prepare(`SELECT * FROM memories WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY id ASC`).all(...ids)
         : ctx.conn.prepare('SELECT * FROM memories ORDER BY id ASC').all();
-      const items = rows.map((row) => exportableMemory(dbm.hydrate(row)));
+      const items = rows.map((row: any) => exportableMemory(dbm.hydrate(row)));
       const stamp = fmtTime(dbm.nowSec()).replace(/[-: ]/g, '').slice(0, 14);
       if (format === 'csv') {
         return {
@@ -2216,7 +2216,7 @@ function buildHandlers() {
       };
     },
 
-    importMemories(ctx) {
+    importMemories(ctx: any) {
       const body = ctx.body || {};
       const format = String(body.format || 'json').toLowerCase() === 'csv' ? 'csv' : 'json';
       const dryRun = Boolean(body.dry_run);
@@ -2228,9 +2228,9 @@ function buildHandlers() {
       let duplicate = 0;
       let planned = 0;
       let summaryRequired = 0;
-      const candidates = [];
+      const candidates: any = [];
       const existing = new Set(
-        ctx.conn.prepare('SELECT content FROM memories').all().map((row) => String(row.content || '').trim()),
+        ctx.conn.prepare('SELECT content FROM memories').all().map((row: any) => String(row.content || '').trim()),
       );
       for (const raw of rawRows) {
         const normalized = normalizeImportRow(raw);
@@ -2266,12 +2266,12 @@ function buildHandlers() {
 
       let imported = 0;
       let failed = 0;
-      const failedItems = [];
+      const failedItems: any = [];
       for (const item of candidates) {
         try {
           dbm.insertMemory(ctx.conn, item);
           imported += 1;
-        } catch (err) {
+        } catch (err: any) {
           failed += 1;
           failedItems.push({ content: item.content.slice(0, 80), error: String(err && err.message) });
         }
@@ -2292,7 +2292,7 @@ function buildHandlers() {
      * 逐条交给 src/extract.js 的 resummarizeMemory（LLM 依据原文重写这条记忆），
      * 单条失败不影响其它条目，整体仍返回 200 + 明细。
      */
-    async resummarize(ctx) {
+    async resummarize(ctx: any) {
       const fn = resolveResummarizeFn(ctx.deps);
       if (typeof fn !== 'function') {
         throw new HttpError(
@@ -2311,7 +2311,7 @@ function buildHandlers() {
         : null;
       const llm = ctx.deps ? ctx.deps.llm : undefined;
 
-      const items = [];
+      const items: any = [];
       let updated = 0;
       let failed = 0;
       for (const memoryId of capped) {
@@ -2337,7 +2337,7 @@ function buildHandlers() {
             item.error = String((result && result.error) || '重新总结失败');
           }
           items.push(item);
-        } catch (err) {
+        } catch (err: any) {
           failed += 1;
           items.push({
             id: memoryId,
@@ -2360,7 +2360,7 @@ function buildHandlers() {
     },
 
     // ── 召回测试 ──
-    async recall(ctx) {
+    async recall(ctx: any) {
       const isPost = ctx.method === 'POST';
       const src = isPost ? (ctx.body || {}) : Object.fromEntries(ctx.query.entries());
       const query = String(src.query || src.q || '').trim();
@@ -2371,10 +2371,10 @@ function buildHandlers() {
     },
 
     // ── 图谱 ──
-    async graph(ctx) {
+    async graph(ctx: any) {
       const q = ctx.query;
       const limitMemories = clampInt(q.get('limit_memories') ?? q.get('limit'), 1, 300, 12);
-      const limits = {
+      const limits: any = {
         limitEntries: clampInt(q.get('limit_entries'), 1, 200, 36),
         limitNodes: clampInt(q.get('limit_nodes'), 1, 200, 48),
         limitEdges: clampInt(q.get('limit_edges'), 1, 400, 72),
@@ -2388,7 +2388,7 @@ function buildHandlers() {
       }
 
       const fullGraph = ['1', 'true', 'yes', 'on'].includes(String(q.get('full_graph') || '').toLowerCase());
-      let snapshot;
+      let snapshot: any;
       if (fullGraph) {
         // 真·全量：不受种子记忆限制，直接取整张图（上限可用 query 覆盖）
         snapshot = buildFullGraphSnapshot(ctx.conn, {
@@ -2408,17 +2408,17 @@ function buildHandlers() {
       });
     },
 
-    async graphQuery(ctx) {
+    async graphQuery(ctx: any) {
       const body = ctx.body || {};
       const query = String(body.query || '').trim();
       const sessionId = optionalText(body.session_id);
-      const limits = {
+      const limits: any = {
         limitEntries: clampInt(body.limit_entries, 1, 200, 40),
         limitNodes: clampInt(body.limit_nodes, 1, 200, 56),
         limitEdges: clampInt(body.limit_edges, 1, 400, 96),
       };
       const limitMemories = clampInt(body.limit_memories, 1, 300, 10);
-      const filters = { session_id: sessionId, ...limits, limit_memories: limitMemories };
+      const filters: any = { session_id: sessionId, ...limits, limit_memories: limitMemories };
       const graphStats = graphCounts(ctx.conn);
 
       if (body.memory_id !== undefined && body.memory_id !== null && body.memory_id !== '') {
@@ -2448,16 +2448,16 @@ function buildHandlers() {
       return graphQueryPayload(ctx, { query, sessionId, limits, limitMemories });
     },
 
-    graphEntry(ctx) {
+    graphEntry(ctx: any) {
       const id = Number(ctx.params[0]);
       if (!Number.isFinite(id)) throw new HttpError(400, 'entry id 必须是整数');
       const row = ctx.conn.prepare('SELECT * FROM graph_entries WHERE id = ?').get(id);
       if (!row) throw new HttpError(404, '图谱条目不存在');
       const links = ctx.conn.prepare('SELECT node_id FROM graph_entry_nodes WHERE entry_id = ?').all(id)
-        .map((r) => Number(r.node_id));
+        .map((r: any) => Number(r.node_id));
       const nodes = links.length
         ? ctx.conn.prepare(`SELECT * FROM graph_nodes WHERE id IN (${links.map(() => '?').join(',')})`).all(...links)
-          .map((node) => ({
+          .map((node: any) => ({
             id: Number(node.id),
             key: node.node_key,
             type: node.node_type,
@@ -2514,15 +2514,15 @@ function buildHandlers() {
     },
 
     // ── 提示词 ──
-    listPrompts(ctx) {
+    listPrompts(ctx: any) {
       const overrides = promptsOverrideMap(ctx.conn);
       return {
-        prompts: promptCatalogList().map((entry) => promptEntry(entry, overrides)),
+        prompts: promptCatalogList().map((entry: any) => promptEntry(entry, overrides)),
         categories: promptCategoriesList(),
       };
     },
 
-    promptDetail(ctx) {
+    promptDetail(ctx: any) {
       const id = String(ctx.query.get('id') || (ctx.params && ctx.params[0]) || '').trim();
       if (!id) throw new HttpError(400, '缺少参数: id');
       const entry = findPromptEntry(id);
@@ -2535,7 +2535,7 @@ function buildHandlers() {
       };
     },
 
-    promptDefault(ctx) {
+    promptDefault(ctx: any) {
       const id = String(ctx.query.get('id') || '').trim();
       if (!id) throw new HttpError(400, '缺少参数: id');
       const entry = findPromptEntry(id);
@@ -2543,7 +2543,7 @@ function buildHandlers() {
       return { id, content: defaultPromptContent(id) };
     },
 
-    savePrompt(ctx) {
+    savePrompt(ctx: any) {
       const body = ctx.body || {};
       const id = String(body.id || '').trim();
       if (!id) throw new HttpError(400, '缺少参数: id');
@@ -2564,24 +2564,24 @@ function buildHandlers() {
     },
 
     // ── 整合 / 备份 / 配置 ──
-    consolidationStatus(ctx) {
+    consolidationStatus(ctx: any) {
       return consolidationStatus(ctx.conn, ctx.cfg);
     },
 
-    runConsolidation(ctx) {
+    runConsolidation(ctx: any) {
       return runConsolidationNow(connOf(ctx.deps), ctx.cfg, ctx.logger);
     },
 
-    backupStatus(ctx) {
+    backupStatus(ctx: any) {
       return backupStatus(ctx.deps);
     },
 
-    backups(ctx) {
+    backups(ctx: any) {
       const status = backupStatus(ctx.deps);
       return { backups: status.backups, total: status.total };
     },
 
-    config(ctx) {
+    config(ctx: any) {
       return { sections: configSections(ctx.cfg), readonly: true };
     },
 
@@ -2594,10 +2594,10 @@ function buildHandlers() {
   };
 }
 
-function resolveMemoryId(ctx, body = null) {
+function resolveMemoryId(ctx: any, body: any = null) {
   const fromParams = ctx.params && ctx.params.length ? Number(ctx.params[0]) : null;
   if (Number.isFinite(fromParams)) return fromParams;
-  const candidates = [
+  const candidates: any = [
     ctx.query && ctx.query.get('memory_id'),
     ctx.query && ctx.query.get('id'),
     body && body.memory_id,
@@ -2616,11 +2616,11 @@ function resolveMemoryId(ctx, body = null) {
  * `id`、`ids`（逗号分隔）、`memory_id`）。去重保序，非法值丢弃。
  * @returns {number[]}
  */
-function collectMemoryIds(ctx) {
+function collectMemoryIds(ctx: any) {
   const body = (ctx && ctx.body) || {};
   const query = (ctx && ctx.query) || null;
-  const raw = [];
-  const push = (value) => {
+  const raw: any = [];
+  const push = (value: any) => {
     if (value === null || value === undefined || value === '') return;
     if (Array.isArray(value)) {
       for (const item of value) push(item);
@@ -2640,7 +2640,7 @@ function collectMemoryIds(ctx) {
     push(query.get('id'));
     push(query.get('memory_id'));
   }
-  const out = [];
+  const out: any = [];
   for (const item of raw) {
     const id = Number(item);
     if (!Number.isFinite(id) || id <= 0) continue;
@@ -2650,9 +2650,9 @@ function collectMemoryIds(ctx) {
 }
 
 /** 删除记忆 + 清理它名下的图谱派生数据（graph_entries 没有 FK 指向 memories）。 */
-function removeMemories(conn, rawIds) {
+function removeMemories(conn: any, rawIds: any) {
   let deleted = 0;
-  const failedIds = [];
+  const failedIds: any = [];
   for (const rawId of rawIds) {
     const id = Number(rawId);
     if (!Number.isFinite(id)) {
@@ -2661,7 +2661,7 @@ function removeMemories(conn, rawIds) {
     }
     try {
       const entryIds = conn.prepare('SELECT id FROM graph_entries WHERE source_memory_id = ?').all(id)
-        .map((row) => Number(row.id));
+        .map((row: any) => Number(row.id));
       if (entryIds.length) {
         const marks = entryIds.map(() => '?').join(',');
         conn.prepare(`DELETE FROM graph_entry_nodes WHERE entry_id IN (${marks})`).run(...entryIds);
@@ -2679,7 +2679,7 @@ function removeMemories(conn, rawIds) {
 
 // ── 路由表（method + 段匹配，字面段优先于 :param）────────────────────
 
-const ROUTE_TABLE = [
+const ROUTE_TABLE: any = [
   // stats
   { method: 'GET', segs: ['stats'], key: 'stats' },
   { method: 'GET', segs: ['diag'], key: 'diag' },
@@ -2723,11 +2723,11 @@ const ROUTE_TABLE = [
   { method: 'POST', segs: ['config', 'update'], key: 'updateConfig' },
 ];
 
-function matchRoute(method, segs) {
-  const allowed = [];
+function matchRoute(method: any, segs: any) {
+  const allowed: any = [];
   for (const route of ROUTE_TABLE) {
     if (route.segs.length !== segs.length) continue;
-    const params = [];
+    const params: any = [];
     let ok = true;
     for (let i = 0; i < route.segs.length; i += 1) {
       const pattern = route.segs[i];
@@ -2752,13 +2752,13 @@ function matchRoute(method, segs) {
 
 // ── 主分发 ──────────────────────────────────────────────────
 
-function splitUrl(req) {
+function splitUrl(req: any) {
   // 注意：这里刻意不解码、不做 URL 规范化，保留原始路径用于目录穿越检查
   const raw = String(req.url || '/');
   const queryIndex = raw.indexOf('?');
   const rawPath = queryIndex === -1 ? raw : raw.slice(0, queryIndex);
   const rawQuery = queryIndex === -1 ? '' : raw.slice(queryIndex + 1);
-  let query;
+  let query: any;
   try {
     query = new URLSearchParams(rawQuery);
   } catch {
@@ -2767,11 +2767,11 @@ function splitUrl(req) {
   return { rawPath, query };
 }
 
-function createRouteHandler(deps, basePath, pluginCtx) {
+function createRouteHandler(deps: any, basePath: any, pluginCtx: any) {
   const handlers = buildHandlers();
   const logger = deps.logger || (pluginCtx && pluginCtx.logger) || (deps.ctx && deps.ctx.logger) || null;
 
-  const respond = async (req, res, { rawPath, query }: any) => {
+  const respond = async (req: any, res: any, { rawPath, query }: any) => {
     // 1) 前缀检查（大小写不敏感地容错尾斜杠）
     const pathOnly = rawPath.replace(/\/+$/, '');
     let rest = '';
@@ -2787,7 +2787,7 @@ function createRouteHandler(deps, basePath, pluginCtx) {
     // 2) API 分流
     if (rest === API_SEGMENT || rest.startsWith(`${API_SEGMENT}/`)) {
       const apiPath = rest.slice(API_SEGMENT.length) || '/';
-      const segs = apiPath.split('/').filter(Boolean).map((seg) => {
+      const segs = apiPath.split('/').filter(Boolean).map((seg: any) => {
         try {
           return decodeURIComponent(seg);
         } catch {
@@ -2843,11 +2843,11 @@ function createRouteHandler(deps, basePath, pluginCtx) {
     await serveStatic(req, res, rest);
   };
 
-  return (req, res) => {
+  return (req: any, res: any) => {
     // handler 不允许把异常抛回 webServer：这里兜住一切。
     // 返回值是 Promise<void>（宿主两种签名都接受），也便于测试 await 完整响应。
     const task = Promise.resolve().then(() => respond(req, res, splitUrl(req)));
-    return task.catch((err) => {
+    return task.catch((err: any) => {
         const status = err instanceof HttpError ? err.status : 500;
         const message = err instanceof HttpError ? err.message : `内部错误: ${(err && err.message) || err}`;
         if (!(err instanceof HttpError) && logger && typeof logger.warn === 'function') {
@@ -2878,7 +2878,7 @@ function createRouteHandler(deps, basePath, pluginCtx) {
  * @param {{db: any, cfg: Record<string, any>, logger?: Record<string, any>}} deps
  * @returns {(() => void) & {dispose: () => void}} 幂等的 dispose()（调用后注销路由）
  */
-function registerRoutes(webServer, ctx, deps) {
+function registerRoutes(webServer: any, ctx: any, deps: any) {
   const cfg = (deps && deps.cfg) || {};
   const logger = (deps && deps.logger) || (ctx && ctx.logger) || null;
   const rawBase = cfg.dashboardBasePath || '/livingmemory';
@@ -2914,13 +2914,13 @@ function registerRoutes(webServer, ctx, deps) {
   }
 
   const handler = createRouteHandler({ ...deps, cfg, logger }, basePath, ctx);
-  const stops = [];
-  const register = (route) => {
+  const stops: any = [];
+  const register = (route: any) => {
     try {
       const stop = webServer.register(route);
       if (typeof stop === 'function') stops.push(stop);
       return true;
-    } catch (err) {
+    } catch (err: any) {
       // 路由冲突（例如别的插件已占用同前缀）不应打断插件启动
       if (logger && typeof logger.warn === 'function') {
         logger.warn(`[dsh-livingmemory-next] 注册看板路由失败 ${route.path}: ${(err && err.message) || err}`);

@@ -50,7 +50,7 @@
   },
   "license": "AGPL-3.0-or-later",
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsc -p tsconfig.client.json && node tools/build-client.mjs && node tools/build-dashboard.mjs && node tools/copy-assets.mjs",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.client.json && node tools/build-client.mjs && node tools/build-dashboard.mjs && node tools/generate-declarations.mjs && node tools/copy-assets.mjs",
     "build:web": "node tools/build-dashboard.mjs",
     "test": "npm run build && node test/smoke.cjs",
     "doctor": "npm run build && node tools/doctor.cjs",
