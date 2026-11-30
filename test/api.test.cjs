@@ -730,12 +730,13 @@ test('web/ 资产就位且无上游接口前缀残留', () => {
   const webRoot = api.WEB_ROOT;
   assert.ok(fs.existsSync(path.join(webRoot, 'index.html')), 'web/index.html 必须存在');
   for (const rel of [
-    'app.js',
+    'assets/app.min.js',
     'modules/api-client.js',
     'modules/index.js',
     'i18n.js',
     'assets/base.min.js',
     'assets/graph.min.js',
+    'assets/graph-layout-worker.min.js',
     'assets/graph-3d.min.js',
     'assets/styles.min.css',
     'vendor/lucide-subset.js',
@@ -761,11 +762,20 @@ test('web/ 资产就位且无上游接口前缀残留', () => {
 
 test('看板设置页已删除，导航与模块引用完整', () => {
   const webRoot = api.WEB_ROOT;
+  const sourceRoot = path.join(__dirname, '..', 'web');
   const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.ok(html.includes('src="./assets/app.min.js"'), '入口必须使用构建后的 app.min.js');
   assert.ok(!html.includes('data-page="settings"'));
   assert.ok(!html.includes('id="page-settings"'));
   assert.ok(!fs.existsSync(path.join(webRoot, 'modules', 'settings-page.js')));
-  for (const rel of ['app.js', 'modules/index.js', 'i18n.js', 'styles.css', 'assets/base.min.js', 'assets/styles.min.css']) {
+  assert.ok(!fs.existsSync(path.join(sourceRoot, 'modules', 'settings-page.ts')));
+  for (const rel of ['app.ts', 'modules/index.ts', 'i18n.ts', 'styles.css']) {
+    const text = fs.readFileSync(path.join(sourceRoot, rel), 'utf8');
+    assert.ok(!text.includes('SettingsPage'), `${rel} 仍有 SettingsPage 引用`);
+    assert.ok(!text.includes('settings-page'), `${rel} 仍有 settings-page 引用`);
+    assert.ok(!text.includes('nav.settings'), `${rel} 仍有设置页翻译键`);
+  }
+  for (const rel of ['assets/base.min.js', 'assets/styles.min.css']) {
     const text = fs.readFileSync(path.join(webRoot, rel), 'utf8');
     assert.ok(!text.includes('SettingsPage'), `${rel} 仍有 SettingsPage 引用`);
     assert.ok(!text.includes('settings-page'), `${rel} 仍有 settings-page 引用`);

@@ -2,7 +2,7 @@
    graph-interaction.js — 鼠标/触摸交互（拖拽、缩放、悬停、命中）
    依赖 graph-shared.js（GraphShared）。
    ================================================================ */
-(function(global) {
+(function(global: any) {
   "use strict";
 
   var CFG = global.GraphShared.CFG;
@@ -37,7 +37,7 @@
   Interaction.prototype._bind = function() {
     var self = this;
     var el = this.canvas;
-    function listen(target, name, callback, options) {
+    function listen(target: any, name: string, callback: (...args: any[]) => void, options?: any) {
       target.addEventListener(name, callback, options);
       self._listeners.push({ target: target, name: name, callback: callback, options: options });
     }

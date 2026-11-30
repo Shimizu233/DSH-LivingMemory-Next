@@ -44,9 +44,7 @@
      ForceDirectedLayout — 力导向布局（实现见 graph-layout-core.js，
      主线程与 Web Worker 共用）。此处仅保留薄工厂，接口与旧实现一致。
      ================================================================ */
-  function ForceDirectedLayout() {
-    return window.GraphLayoutCore.createForceLayout();
-  }
+  var ForceDirectedLayout = window.GraphLayoutCore.createForceLayout;
 
   /* Worker 版布局：布局迭代在 Web Worker 中运行，主线程零 CPU 占用。
      runLayoutSteps 返回 Promise（消息回包后 resolve），接口其余部分
@@ -65,7 +63,7 @@
     this._lastPositions = {};
     this._lastSimPositions = {};
     try {
-      this._worker = new Worker("./graph-layout-worker.js?protocol=2");
+      this._worker = new Worker("./assets/graph-layout-worker.min.js?protocol=2");
       this.isWorker = true;
       var self = this;
       this._worker.onmessage = function(e) { self._onMessage(e.data); };

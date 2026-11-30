@@ -29,7 +29,7 @@
     limit_edges: 12000,
   };
 
-  const dom = {};
+  const dom: Record<string, any> = {};
 
   /* Node type config */
   var NODE_TYPE_LABELS = {};
@@ -72,10 +72,10 @@
     return Number.isFinite(id) ? id : null;
   }
 
-  async function requestGraph(path, options) {
+  async function requestGraph(path: string, options: Record<string, any> = {}) {
     options = options || {};
     var method = (options.method || "GET").toUpperCase();
-    var init = { method: method, headers: { accept: "application/json" } };
+    var init: Record<string, any> = { method: method, headers: { accept: "application/json" } };
     if (method !== "GET") {
       init.headers["content-type"] = "application/json";
       init.body = JSON.stringify(options.body || {});
@@ -587,7 +587,7 @@
 
     /* 图例只解释画布上真实存在的编码：节点颜色。关系 chip 既没有色点，
        也与画布上的边色无关，还用的是未本地化的枚举名。 */
-    var chips = Object.entries(nodeTypes).sort(function(a, b) { return b[1] - a[1]; })
+    var chips = (Object.entries(nodeTypes) as Array<[string, number]>).sort(function(a, b) { return b[1] - a[1]; })
       .map(function(e) {
         return '<span class="legend-chip"><span class="dot" style="background:' +
           (colors[e[0]] || colors.other) + '"></span>' +

@@ -1,8 +1,8 @@
-(function(global) {
+(function(global: any) {
   "use strict";
 
   function buildTopologySeed(nodes, edges) {
-    var adjacency = {};
+    var adjacency: Record<string, string[]> = {};
     nodes.forEach(function(node) { adjacency[node.id] = []; });
     edges.forEach(function(edge) {
       if (!adjacency[edge.source] || !adjacency[edge.target]) return;
@@ -68,7 +68,7 @@
       if (assignment[node.id] == null) assignment[node.id] = orphanCommunity;
     });
 
-    var groups = {};
+    var groups: Record<string, any[]> = {};
     nodes.forEach(function(node) {
       var community = assignment[node.id];
       if (!groups[community]) groups[community] = [];
@@ -86,7 +86,7 @@
       entry[1].forEach(function(node) { remapped[node.id] = index; });
     });
 
-    var centers = {};
+    var centers: Record<string, any> = {};
     var placed = [];
     var goldenAngle = Math.PI * (3 - Math.sqrt(5));
     orderedGroups.forEach(function(entry, index) {

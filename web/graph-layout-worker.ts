@@ -26,7 +26,7 @@ self.onmessage = function(e) {
     for (var i = 0; i < sim.length; i++) {
       positions[sim[i].id] = { x: sim[i].x, y: sim[i].y };
     }
-    var out = { type: "positions", generation: generation, positions: positions, done: layout._done };
+    var out: Record<string, any> = { type: "positions", generation: generation, positions: positions, done: layout._done };
     if (layout._done) {
       out.targets = layout.positions;
       out.rings = layout.rings;

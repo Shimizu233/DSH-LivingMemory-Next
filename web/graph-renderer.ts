@@ -3,7 +3,7 @@
    点阵背景、社区、边/粒子、节点/标签、命中测试。
    依赖 graph-shared.js（GraphShared）。
    ================================================================ */
-(function(global) {
+(function(global: any) {
   "use strict";
 
   var CFG = global.GraphShared.CFG;
@@ -88,7 +88,7 @@
     });
     var nodeBudget = {};
     var selected = [];
-    var bundles = {};
+    var bundles: Record<string, any> = {};
     ranked.forEach(function(edge) {
       var sourceCommunity = layout.communities[edge.source];
       var targetCommunity = layout.communities[edge.target];
@@ -118,7 +118,7 @@
       if (targetBudget < 1) nodeBudget[edge.target] = targetBudget + 1;
     });
 
-    var communityStats = {};
+    var communityStats: Record<string, any> = {};
     nodes.forEach(function(node) {
       var community = layout.communities[node.id] == null ? 0 : layout.communities[node.id];
       var target = layout.getTarget(node.id);

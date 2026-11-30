@@ -734,7 +734,7 @@
 
   function getBridgeLocale() {
     try {
-      const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
+      const bridge: any = window.AstrBotPluginView || window.AstrBotPluginPage;
       if (bridge) {
         const ctx = bridge.getContext();
         if (ctx && ctx.locale) {
@@ -774,7 +774,7 @@
 
   function listenBridgeLocale() {
     try {
-      const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
+      const bridge: any = window.AstrBotPluginView || window.AstrBotPluginPage;
       if (!bridge || typeof bridge.onContext !== "function") return;
       bridge.onContext(function (ctx) {
         if (!ctx || !ctx.locale) return;

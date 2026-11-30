@@ -50,7 +50,8 @@
   },
   "license": "AGPL-3.0-or-later",
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsc -p tsconfig.client.json && node tools/build-client.mjs && node tools/copy-assets.mjs",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.client.json && node tools/build-client.mjs && node tools/build-dashboard.mjs && node tools/copy-assets.mjs",
+    "build:web": "node tools/build-dashboard.mjs",
     "test": "npm run build && node test/smoke.cjs",
     "doctor": "npm run build && node tools/doctor.cjs",
     "verify": "npm run build && node tools/verify-boot.cjs",
@@ -71,6 +72,10 @@
   ],
   "devDependencies": {
     "@types/node": "^24.19.4",
+    "@types/three": "^0.181.0",
+    "d3-force-3d": "^3.0.6",
+    "esbuild": "^0.25.12",
+    "three": "^0.186.1",
     "typescript": "^5.9.3"
   }
 }
