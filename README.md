@@ -24,27 +24,31 @@ LivingMemory 是一个本地长期记忆插件。它从对话中提炼记忆，�
 
 ## 安装
 
-### 方式一：安装预构建 Release（推荐）
+### 方式一：安装预构建 Release（win推荐）
 
-1. 打开本仓库的 **Releases** 页面，下载与你的操作系统和 CPU 架构匹配的 ZIP，以及同名 `.sha256` 校验文件。发布文件命名为：
+1. 打开本仓库的 **Releases** 页面，下载 ZIP，以及同名 `.sha256` 校验文件。发布文件命名为：
 
    ```text
-   dsh-livingmemory-next-<version>-<platform>-<arch>.zip
+   dsh-livingmemory-next-0.4.0-win32-x64.zip
+   dsh-livingmemory-next-0.4.0-win32-x64.zip.sha256
+   dsh-livingmemory-next-0.4.0-win32-x64.json
    ```
+
+   发布新版时，同步更新以上文件名中的版本号。
 
 2. 按 `.sha256` 文件校验 ZIP 的 SHA256，然后解压到一个长期保留的目录，例如 `~/dsh-plugins/dsh-livingmemory-next/`。不要解压到临时目录，因为 DSH 会从该目录加载插件。
 3. 确认解压后的目录包含 `package.json`、`dist/` 和生产环境 `node_modules/`。预构建包已经包含运行依赖，**不需要执行 `npm install`、`npm ci` 或 `npm run build`**。
 4. 在 DSH 中打开 **插件 / Plugins**，选择 **添加插件 / Add plugin**，添加刚才解压的目录。
 5. 启用 **LivingMemory**，然后打开 **设置 → 记忆** 完成模型与凭据配置。
 
-不同平台的 ZIP 包含各自的原生依赖，不要混用。没有匹配包时，请改用下方的源码构建方式，不要下载其它架构的包强行安装。Cordis 与 schemastery 是由 DSH 提供的 peer 依赖，发布包有意不重复携带，也不需要单独安装。
+预构建 ZIP 目前仅提供 Windows x64，包含对应的原生依赖。其它系统请改用下方的源码构建方式。Cordis 与 schemastery 是由 DSH 提供的 peer 依赖，发布包有意不重复携带，也不需要单独安装。
 
 ### 方式二：让 AI 帮你安装
 
 把下面提示词发给能够操作你电脑和 DSH 的 AI Agent：
 
 ```text
-从 https://github.com/Shimizu233/DSH-LivingMemory-Next/releases 下载最新且匹配我系统的 ZIP 和同名 .sha256，校验后解压到 ~/dsh-plugins/dsh-livingmemory-next/。
+从 https://github.com/Shimizu233/DSH-LivingMemory-Next/releases 下载最新的 Windows x64 ZIP 和同名 .sha256，校验后解压到 ~/dsh-plugins/dsh-livingmemory-next/。
 用 DSH 官方插件管理安装并启用该目录；如果有 plugin_manager，就 install_bundle(<绝对路径>)，再按 list_plugins 返回的行 id 启用。
 最后访问 /livingmemory/api/stats，确认 HTTP 200，并告诉我安装版本与结果。无需 npm/build。
 ```
