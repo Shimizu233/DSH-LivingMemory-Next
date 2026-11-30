@@ -259,9 +259,9 @@ test('静态资产 MIME 正确', async () => {
   assert.equal(css.status, 200);
   assert.match(String(css.headers['content-type']), /text\/css/);
 
-  const moduleJs = await call(ws, 'GET', `${BASE}/modules/api-client.js`);
-  assert.equal(moduleJs.status, 200);
-  assert.match(String(moduleJs.headers['content-type']), /javascript/);
+  const appJs = await call(ws, 'GET', `${BASE}/assets/app.min.js`);
+  assert.equal(appJs.status, 200);
+  assert.match(String(appJs.headers['content-type']), /javascript/);
 });
 
 test('不存在的静态资源返回 404', async () => {
@@ -728,20 +728,28 @@ test('dispose 注销路由，之后可重新注册', () => {
 
 test('web/ 资产就位且无上游接口前缀残留', () => {
   const webRoot = api.WEB_ROOT;
-  assert.ok(fs.existsSync(path.join(webRoot, 'index.html')), 'web/index.html 必须存在');
-  for (const rel of [
-    'assets/app.min.js',
-    'modules/api-client.js',
-    'modules/index.js',
-    'i18n.js',
-    'assets/base.min.js',
-    'assets/graph.min.js',
-    'assets/graph-layout-worker.min.js',
-    'assets/graph-3d.min.js',
-    'assets/styles.min.css',
-    'vendor/lucide-subset.js',
-  ]) {
+  const sourceRoot = path.join(__dirname, '..', 'web');
+  const htmlPath = path.join(webRoot, 'index.html');
+  assert.ok(fs.existsSync(htmlPath), 'web/index.html 必须存在');
+  const html = fs.readFileSync(htmlPath, 'utf8');
+  const referenced = new Set();
+  for (const match of html.matchAll(/(?:src|href)="\.\/([^"?#]+)"/g)) referenced.add(match[1]);
+  // 动态 import、Worker 和按需样式不直接出现在 index.html，从 TS 源码提取引用。
+  for (const entry of fs.readdirSync(sourceRoot, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.ts')) continue;
+    const text = fs.readFileSync(path.join(sourceRoot, entry.name), 'utf8');
+    for (const match of text.matchAll(/["'`]\.\/(assets\/[A-Za-z0-9._-]+\.(?:js|css))(?:\?[^"'`]*)?["'`]/g)) {
+      referenced.add(match[1]);
+    }
+  }
+  for (const required of ['assets/app.min.js', 'assets/graph-3d.min.js', 'assets/graph-layout-worker.min.js']) {
+    assert.ok(referenced.has(required), `资产引用提取遗漏: ${required}`);
+  }
+  for (const rel of referenced) {
     assert.ok(fs.existsSync(path.join(webRoot, rel)), `缺失资产: ${rel}`);
+  }
+  for (const legacy of ['modules/api-client.js', 'modules/index.js', 'i18n.js']) {
+    assert.equal(fs.existsSync(path.join(webRoot, legacy)), false, `干净构建不应携带旧资产: ${legacy}`);
   }
 
   const offenders = [];
@@ -760,7 +768,7 @@ test('web/ 资产就位且无上游接口前缀残留', () => {
   assert.deepEqual(offenders, [], `仍有上游接口前缀: ${offenders.join(', ')}`);
 });
 
-test('看板设置页已删除，导航与模块引用完整', () => {
+test('看板设置页已删除，源码、构建产物与导航完整', () => {
   const webRoot = api.WEB_ROOT;
   const sourceRoot = path.join(__dirname, '..', 'web');
   const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
@@ -769,24 +777,23 @@ test('看板设置页已删除，导航与模块引用完整', () => {
   assert.ok(!html.includes('id="page-settings"'));
   assert.ok(!fs.existsSync(path.join(webRoot, 'modules', 'settings-page.js')));
   assert.ok(!fs.existsSync(path.join(sourceRoot, 'modules', 'settings-page.ts')));
-  for (const rel of ['app.ts', 'modules/index.ts', 'i18n.ts', 'styles.css']) {
-    const text = fs.readFileSync(path.join(sourceRoot, rel), 'utf8');
-    assert.ok(!text.includes('SettingsPage'), `${rel} 仍有 SettingsPage 引用`);
-    assert.ok(!text.includes('settings-page'), `${rel} 仍有 settings-page 引用`);
-    assert.ok(!text.includes('nav.settings'), `${rel} 仍有设置页翻译键`);
-  }
-  for (const rel of ['assets/base.min.js', 'assets/styles.min.css']) {
-    const text = fs.readFileSync(path.join(webRoot, rel), 'utf8');
-    assert.ok(!text.includes('SettingsPage'), `${rel} 仍有 SettingsPage 引用`);
-    assert.ok(!text.includes('settings-page'), `${rel} 仍有 settings-page 引用`);
-    assert.ok(!text.includes('nav.settings'), `${rel} 仍有设置页翻译键`);
-  }
-
-  const moduleIndex = fs.readFileSync(path.join(webRoot, 'modules', 'index.js'), 'utf8');
-  for (const entry of fs.readdirSync(path.join(webRoot, 'modules'), { withFileTypes: true })) {
-    if (!entry.isFile() || entry.name === 'index.js' || !entry.name.endsWith('.js')) continue;
-    assert.ok(moduleIndex.includes(`./${entry.name}`), `模块未被 index.js 导出: ${entry.name}`);
-  }
+  const assertNoSettings = (root) => {
+    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+      const full = path.join(root, entry.name);
+      if (entry.isDirectory()) {
+        assertNoSettings(full);
+        continue;
+      }
+      if (!/\.(?:ts|js|css|html)$/i.test(entry.name)) continue;
+      const rel = path.relative(sourceRoot, full);
+      const text = fs.readFileSync(full, 'utf8');
+      assert.ok(!text.includes('SettingsPage'), `${rel} 仍有 SettingsPage 引用`);
+      assert.ok(!text.includes('settings-page'), `${rel} 仍有 settings-page 引用`);
+      assert.ok(!text.includes('nav.settings'), `${rel} 仍有设置页翻译键`);
+    }
+  };
+  assertNoSettings(sourceRoot);
+  assertNoSettings(webRoot);
   for (const match of html.matchAll(/data-page="([^"]+)"/g)) {
     assert.ok(html.includes(`id="page-${match[1]}"`), `导航缺少对应页面: ${match[1]}`);
   }

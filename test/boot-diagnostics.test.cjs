@@ -53,8 +53,42 @@ test('DSH_INSTALL_DIR 同时接受安装根与包目录', () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('verify-boot 可从 DSH bin 的 argv 锚点定位非标准安装根', () => {
+  const { dshHome } = require('../tools/dsh-home.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-dsh-argv-'));
+  const original = process.env.DSH_INSTALL_DIR;
+  try {
+    delete process.env.DSH_INSTALL_DIR;
+    fs.mkdirSync(path.join(root, 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'package.json'), '{"name":"@deepseek-ai/dsh"}\n');
+    fs.writeFileSync(path.join(root, 'lib', 'bin.js'), '// test fixture\n');
+    assert.equal(dshHome({ argv1: path.join(root, 'lib', 'bin.js') }), root);
+  } finally {
+    if (original === undefined) delete process.env.DSH_INSTALL_DIR;
+    else process.env.DSH_INSTALL_DIR = original;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('verify-boot 可从指定 profile 推断宿主，不依赖 Node 安装前缀', () => {
+  const { dshHome } = require('../tools/dsh-home.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-dsh-profile-'));
+  const nested = path.join(root, 'node_modules', '@deepseek-ai', 'dsh');
+  const original = process.env.DSH_INSTALL_DIR;
+  try {
+    delete process.env.DSH_INSTALL_DIR;
+    fs.mkdirSync(nested, { recursive: true });
+    fs.writeFileSync(path.join(nested, 'package.json'), '{"name":"@deepseek-ai/dsh"}\n');
+    assert.equal(dshHome({ profileDir: root, argv1: null }), nested);
+  } finally {
+    if (original === undefined) delete process.env.DSH_INSTALL_DIR;
+    else process.env.DSH_INSTALL_DIR = original;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('宿主 peer 从 DSH bin 锚点解析，不要求 profile 自动安装 peer', () => {
-  const { requireFromDsh } = require('../dist/src/host-deps');
+  const { requireFromDsh, resolveFromDsh } = require('../dist/src/host-deps');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-host-deps-'));
   const original = process.argv[1];
   try {
@@ -66,6 +100,7 @@ test('宿主 peer 从 DSH bin 锚点解析，不要求 profile 自动安装 peer
     fs.writeFileSync(path.join(packageRoot, 'index.js'), 'module.exports={hostSingleInstance:true};');
     process.argv[1] = path.join(root, 'lib', 'bin.js');
     assert.deepEqual(requireFromDsh('@deepseek-ai/schemastery'), { hostSingleInstance: true });
+    assert.equal(resolveFromDsh('@deepseek-ai/schemastery'), path.join(packageRoot, 'index.js'));
   } finally {
     process.argv[1] = original;
     fs.rmSync(root, { recursive: true, force: true });

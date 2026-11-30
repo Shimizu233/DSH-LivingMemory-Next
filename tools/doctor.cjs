@@ -8,9 +8,24 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { createRequire } = require('node:module');
 
 function section(title) {
   console.log(`\n== ${title} ==`);
+}
+
+function packageManifestFor(modulePath) {
+  let current = path.dirname(modulePath);
+  while (true) {
+    const candidate = path.join(current, 'package.json');
+    try {
+      const manifest = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+      if (manifest.name === '@deepseek-ai/schemastery') return manifest;
+    } catch { /* 继续向包根查找 */ }
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
 }
 
 async function main() {
@@ -77,8 +92,22 @@ async function main() {
 
   section('宿主 peer 解析');
   try {
-    require('../dist/src/host-deps').requireFromDsh('@deepseek-ai/schemastery');
-    console.log('schemastery  OK（复用 DSH 单实例，不要求 auto-install-peers）');
+    const hostDeps = require('../dist/src/host-deps');
+    hostDeps.requireFromDsh('@deepseek-ai/schemastery');
+    const resolved = hostDeps.resolveFromDsh('@deepseek-ai/schemastery');
+    const manifest = packageManifestFor(resolved);
+    let hostResolved = null;
+    try {
+      const home = require('./dsh-home.cjs').dshHome({ profile: process.env.DSH_PROFILE || 'web' });
+      hostResolved = createRequire(path.join(home, 'package.json')).resolve('@deepseek-ai/schemastery');
+    } catch { /* 保留实际解析结果，并明确无法确认宿主锚点 */ }
+    const hostSingleInstance = hostResolved && path.resolve(hostResolved) === path.resolve(resolved);
+    console.log(`schemastery  OK ${manifest?.version || '版本未知'}（${hostSingleInstance ? 'DSH 单实例' : 'profile/项目解析，未能确认宿主单实例'}）`);
+    console.log('resolved      ', resolved);
+    if (hostResolved && !hostSingleInstance) {
+      console.log('DSH resolved  ', hostResolved);
+      console.log('PEER WARN     当前解析路径与 DSH 锚点不同，请检查 profile 中的重复副本');
+    }
   } catch (e) {
     console.log('schemastery  FAIL', e.message);
     process.exitCode = 1;

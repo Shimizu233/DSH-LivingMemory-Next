@@ -1,6 +1,6 @@
 {
   "name": "dsh-livingmemory-next",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "Local long-term memory for DeepSeek Harness with automatic extraction, hybrid recall, lifecycle management, agent tools, and a 2D/3D dashboard.",
   "main": "dist/index.js",
@@ -50,9 +50,9 @@
   },
   "license": "AGPL-3.0-or-later",
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsc -p tsconfig.client.json && node tools/build-client.mjs && node tools/build-dashboard.mjs && node tools/generate-declarations.mjs && node tools/copy-assets.mjs",
+    "build": "node tools/clean-build.mjs && tsc -p tsconfig.json && tsc -p tsconfig.client.json && node tools/build-client.mjs && node tools/build-dashboard.mjs && node tools/generate-declarations.mjs && node tools/copy-assets.mjs",
     "build:web": "node tools/build-dashboard.mjs",
-    "test": "npm run build && node test/smoke.cjs",
+    "test": "npm run build && node --test test/*.test.cjs && node test/smoke.cjs",
     "doctor": "npm run build && node tools/doctor.cjs",
     "verify": "npm run build && node tools/verify-boot.cjs",
     "selftest": "npm run build && node tools/selftest-extract.cjs",

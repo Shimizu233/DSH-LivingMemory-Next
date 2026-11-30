@@ -40,9 +40,9 @@ const dbPath = path.join(os.homedir(), '.dsh', 'dsh-livingmemory', 'memory.sqlit
 function log(msg) { console.log(`[verify] ${msg}`); }
 function fail(msg) { console.error(`[verify] ❌ ${msg}`); process.exitCode = 1; }
 
-function dshBin() {
+function dshBin(profile) {
   try {
-    const candidate = path.join(dshHome(), 'lib', 'bin.js');
+    const candidate = path.join(dshHome({ profile }), 'lib', 'bin.js');
     return fs.existsSync(candidate) ? candidate : null;
   } catch {
     return null;
@@ -126,7 +126,7 @@ async function main() {
   }
   log(`端口 ${PORT} 空闲`);
 
-  const bin = dshBin();
+  const bin = dshBin(PROFILE);
   if (!bin) { fail('找不到 dsh 的 bin.js'); return; }
 
   // 3) 记录 DB 时间戳

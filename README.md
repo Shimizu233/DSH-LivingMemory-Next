@@ -29,9 +29,9 @@ LivingMemory 是一个本地长期记忆插件。它从对话中提炼记忆，�
 1. 打开本仓库的 **Releases** 页面，下载 ZIP，以及同名 `.sha256` 校验文件。发布文件命名为：
 
    ```text
-   dsh-livingmemory-next-0.4.0-win32-x64.zip
-   dsh-livingmemory-next-0.4.0-win32-x64.zip.sha256
-   dsh-livingmemory-next-0.4.0-win32-x64.json
+   dsh-livingmemory-next-0.4.1-win32-x64.zip
+   dsh-livingmemory-next-0.4.1-win32-x64.zip.sha256
+   dsh-livingmemory-next-0.4.1-win32-x64.json
    ```
 
    发布新版时，同步更新以上文件名中的版本号。
@@ -267,7 +267,7 @@ tools/                构建、检查和维护脚本
 test/                 离线测试
 ```
 
-`npm run build` 生成 `dist/`。Host、Client 与看板源码均为 TypeScript，构建会执行三份 `tsconfig`、生成真实 Host 声明、打包看板资源并复制运行资产。`dist/`、`node_modules/`、本地数据库、日志和密钥文件均不纳入版本控制。
+`npm run build` 会先清理旧构建目录，再生成 `dist/`。Host、Client 与看板源码均为 TypeScript，构建会执行三份 `tsconfig`、生成真实 Host 声明、打包看板资源，并且只复制明确的运行资产，避免旧模块混入发布包。`npm test` 会在这套干净构建上运行全部 `test/*.test.cjs` 和 smoke 测试。`dist/`、`node_modules/`、本地数据库、日志和密钥文件均不纳入版本控制。
 
 单独重建看板资产并检查首屏 gzip 预算：
 
