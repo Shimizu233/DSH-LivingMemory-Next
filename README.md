@@ -245,7 +245,7 @@ node tools/db-maintenance.cjs --keep 5
 npm ci
 npm run build
 
-node --test test/engine.test.cjs test/api.test.cjs test/tools-registration.cjs test/tools-lossless.cjs test/db-maintenance.test.cjs test/config.test.cjs test/client-static.test.cjs test/extract-route.test.cjs
+node --test test/*.test.cjs
 node test/integration.cjs
 node test/smoke.cjs
 node tools/selftest-extract.cjs
@@ -257,13 +257,20 @@ node tools/selftest-extract.cjs
 index.ts              Host 入口与 Config schema
 client/index.tsx      原生设置与会话看板标签
 src/                  存储、抽取、召回、图谱、生命周期和 HTTP API
-web/                  看板静态资源
+web/                  看板 TypeScript 源码与静态资源
 locale/               插件标题与描述
 tools/                构建、检查和维护脚本
 test/                 离线测试
 ```
 
-`npm run build` 生成 `dist/`。`dist/`、`node_modules/`、本地数据库、日志和密钥文件均不纳入版本控制。
+`npm run build` 生成 `dist/`。Host、Client 与看板源码均为 TypeScript，构建会执行三份 `tsconfig`、生成真实 Host 声明、打包看板资源并复制运行资产。`dist/`、`node_modules/`、本地数据库、日志和密钥文件均不纳入版本控制。
+
+单独重建看板资产并检查首屏 gzip 预算：
+
+```powershell
+npm run build:web
+node tools/build-dashboard.mjs --check
+```
 
 维护者可以使用以下命令生成当前平台的预构建 ZIP、SHA256 和元数据：
 
