@@ -1,0 +1,96 @@
+/* ================================================================
+   graph-3d-worker.ts — 3D 星系布局 Worker
+
+   协议（与 graph-3d.ts 一一对应）：
+     入站：{ generation, nodes, links, adjacency }
+     出站：{ generation, positions, indices, overviewCount, hubs, communityIds,
+             communityRadii, galaxyTypes, parents, order, frames, ranges,
+             bundlePairs, bundleWeights, layoutMs }
+
+   注意：这个文件的产物被 esbuild 打成 IIFE 字符串，注入进主 bundle 的
+   __GRAPH_3D_WORKER_SOURCE__，主线程用 Blob + ObjectURL 起 Worker。
+   —— AstrBot 的插件页跑在不透明 origin 里，不能用 `new Worker("...js")`
+   走相对路径，所以必须走 Blob。
+
+   分片迭代：一次 tick 8 步就让出事件循环，主线程有活干、页面不冻。
+   */
+import { createSimulation, communityRelations } from "./graph-3d-core.js";
+
+/** 主线程 → Worker。 */
+export interface LayoutRequest {
+  generation?: number;
+  nodes: Array<{
+    id: number;
+    type: string;
+    size: number;
+    weight?: number;
+    community: number;
+    atomType?: string;
+  }>;
+  links: Array<{ source: number; target: number; weight: number }>;
+  adjacency: number[][];
+}
+
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+/* Worker 里 self 的类型是 DedicatedWorkerGlobalScope（lib.webworker），
+   但本项目编译 lib 只有 DOM；这里用窄接口声明，避免全局类型冲突。 */
+const workerScope = self as unknown as {
+  onmessage: ((event: MessageEvent<LayoutRequest>) => void) | null;
+  postMessage(message: unknown, transfer?: Transferable[]): void;
+};
+
+workerScope.onmessage = ({ data }) => {
+  /* 新请求进来先取消上一轮分片，防止旧布局把新图盖掉。 */
+  clearTimeout(timer);
+  if (!data.nodes.length) return;
+  const started = performance.now();
+
+  const request = data as unknown as Parameters<typeof createSimulation>[0];
+  const { simulation, nodes, iterations, communities, communityLinks, hierarchy, frames } = createSimulation(request);
+  const { parents, order } = hierarchy;
+  const { indices, overviewCount, ranges } = communityRelations(request, nodes, communities.length, parents);
+
+  /* 星系间的「潮汐桥」：取权重最高的若干条社区间连线（最多 80 条），
+     主线程用它画弯曲的连接弧和沿岸星流。 */
+  const bundles = communityLinks.slice().sort((a, b) => b.weight - a.weight).slice(0, Math.min(80, communities.length * 2));
+  const bundlePairs = new Uint16Array(bundles.flatMap(link => [link.source, link.target]));
+  const bundleWeights = new Float32Array(bundles.map(link => link.weight));
+
+  let remaining = iterations;
+
+  function step(): void {
+    const count = Math.min(8, remaining);
+    simulation.tick(count);
+    remaining -= count;
+    /* 还有剩余迭代就排到下一轮宏任务，把主线程让出去。 */
+    if (remaining) { timer = setTimeout(step, 0); return; }
+
+    const positions = new Float32Array(nodes.length * 3);
+    const communityIds = new Uint16Array(nodes.length);
+    const hubs = new Uint32Array(communities.length), communityRadii = new Float32Array(communities.length);
+    const galaxyTypes = new Uint8Array(communities.length);
+    nodes.forEach((node, index) => {
+      positions.set([node.x, node.y, node.z], index * 3);
+      communityIds[index] = node.community;
+    });
+    communities.forEach(group => {
+      hubs[group.id] = group.hub;
+      communityRadii[group.id] = group.radius;
+      galaxyTypes[group.id] = group.galaxyType;
+    });
+
+    /* 全部转交所有权（transfer），结构化克隆不再复制这些 TypedArray。 */
+    workerScope.postMessage({
+      generation: data.generation, positions, indices, overviewCount,
+      hubs, communityIds, communityRadii, galaxyTypes, parents, order, frames, ranges,
+      bundlePairs, bundleWeights, layoutMs: performance.now() - started,
+    }, [
+      positions.buffer, indices.buffer, hubs.buffer, communityIds.buffer, communityRadii.buffer,
+      galaxyTypes.buffer, parents.buffer, order.buffer, frames.buffer, ranges.buffer,
+      bundlePairs.buffer, bundleWeights.buffer,
+    ]);
+  }
+
+  step();
+};
