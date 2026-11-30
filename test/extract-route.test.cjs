@@ -97,3 +97,22 @@ test('compatible direct connection remains available as a fallback', async () =>
   assert.equal(requests.length, 1);
   assert.equal(requests[0].model, 'legacy-model');
 });
+
+test('fixed mode with no selected DSH provider goes direct without a doomed host call', async () => {
+  const service = {
+    async prepareCall() { throw new Error('DSH must not be called for an empty provider'); },
+  };
+  let serviceCalls = 0;
+  service.prepareCall = async () => { serviceCalls += 1; throw new Error('unexpected'); };
+  const value = await callLlmJson({
+    llm: {
+      resolveKey: async () => 'test-key',
+      chatJson: async () => ({ value: { direct: true } }),
+    },
+    llmService: service,
+    cfg: { llmRoute: 'fixed', llmProvider: '', llmModel: 'deepseek-chat' },
+    system: 'Return JSON.', user: '{}',
+  });
+  assert.deepEqual(value, { direct: true });
+  assert.equal(serviceCalls, 0);
+});

@@ -28,7 +28,8 @@ const DEFAULT_DATA_DIR = path.join(HOME, '.dsh', 'dsh-livingmemory');
 const DEFAULTS_RAW = /** @type {Readonly<Record<string, ConfigValue>>} */ ({
   // ── 存储 ─────────────────────────────────────────────
   dataDir: DEFAULT_DATA_DIR,
-  dbPath: path.join(DEFAULT_DATA_DIR, 'memory.sqlite3'),
+  // 留空才能随 dataDir（包括 LM_DATA_DIR）重新推导，避免 CLI 固化到默认库。
+  dbPath: '',
 
   // ── 自动召回（移植 memory_recall.py / injection_adapter.py）──
   autoRecall: true,
@@ -53,7 +54,8 @@ const DEFAULTS_RAW = /** @type {Readonly<Record<string, ConfigValue>>} */ ({
   catchUpDelayMs: 15000,       // 补跑延迟（等宿主启动完再干活）
 
   // ── LLM（抽取/摘要/称谓生成）────────────────────────────
-  llmProvider: 'openai-compatible',
+  // 未从 DSH 目录选定 provider 时不发起注定失败的宿主调用，fixed 直接走兼容直连。
+  llmProvider: '',
   llmBaseUrl: 'https://api.deepseek.com/v1',
   llmModel: 'deepseek-chat',
   llmApiKeyRef: 'DEEPSEEK_API_KEY', // 默认复用 DSH 凭据管理器里的 DeepSeek key（没有则回退环境变量同名 / LM_LLM_API_KEY）

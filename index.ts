@@ -69,7 +69,7 @@ const Config = z.object({
   extractTimeoutMs: number(120000, true, true, 1000, 600000), extractWatchdogMs: number(180000),
   extractMaxConcurrent: number(2, true, true, 1, 16),
   catchUpOnStart: bool(true), catchUpDelayMs: number(15000),
-  llmRoute: text('fixed', true), llmProvider: text('openai-compatible', true),
+  llmRoute: text('fixed', true), llmProvider: text('', true),
   llmBaseUrl: text('https://api.deepseek.com/v1', true), llmModel: text('deepseek-chat', true),
   llmReasoningEffort: text('', true), llmApiKeyRef: text('DEEPSEEK_API_KEY', true).role('credential-ref'),
   llmTemperature: number(0.2, true, false, 0, 2), llmMaxTokens: number(4096, true, true, 1, 128000),
