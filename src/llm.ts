@@ -31,6 +31,25 @@ class LlmError extends Error {
 }
 
 /**
+ * 只有临时故障值得再次付费调用。解析、参数、鉴权与用户取消都必须立即终止。
+ * 无结构化 status 的宿主/网络错误只按明确的 timeout 与网络签名识别，避免盲目重试。
+ */
+function classifyLlmError(error: any): 'abort' | 'transient' | 'permanent' {
+  const code = String(error?.code || '').toLowerCase();
+  const message = String(error?.message || error || '');
+  if (error?.name === 'AbortError' || ['abort', 'aborted', 'abort_error'].includes(code)) return 'abort';
+  const status = Number(error?.status ?? error?.statusCode);
+  if (Number.isFinite(status) && status >= 400) {
+    return status === 408 || status === 429 || status >= 500 ? 'transient' : 'permanent';
+  }
+  if (['bad_json', 'no_json', 'bad_shape', 'invalid_request', 'authentication', 'permission_denied'].includes(code)) return 'permanent';
+  if (['timeout', 'timed_out', 'network_error', 'connection_error', 'econnreset', 'econnrefused', 'enotfound', 'etimedout', 'eai_again', 'epipe', 'und_err_connect_timeout'].includes(code)) return 'transient';
+  if (/timeout|timed out|fetch failed|network|socket hang up|connection (?:reset|refused|closed)|econnreset|econnrefused|enotfound|etimedout|eai_again/i.test(message)) return 'transient';
+  if (/HTTP\s*(?:408|429|5\d\d)\b/i.test(message)) return 'transient';
+  return 'permanent';
+}
+
+/**
  * 解析 API key：凭据管理器 → 环境变量 → 本机 secrets.json。
  * @param {string} [ref] - 凭据引用名（如 DEEPSEEK_API_KEY）；空则回退 LM_LLM_API_KEY。
  * @param {{ resolve?: (ref: string) => unknown|Promise<unknown> }|null} [credentials] - DSH ctx.credentials
@@ -93,6 +112,15 @@ async function postJson(
     const text = await res.text();
     if (!res.ok) throw new LlmError(`HTTP ${res.status}: ${text.slice(0, 400)}`, { code: 'http_error', status: res.status, body: text });
     try { return JSON.parse(text); } catch { throw new LlmError('响应不是合法 JSON', { code: 'bad_json', body: text.slice(0, 400) }); }
+  } catch (error: any) {
+    // postJson 自己的超时与调用方主动取消必须区分：前者可重试，后者绝不能再请求。
+    if (ac.signal.aborted && !signal?.aborted) {
+      const reason = ac.signal.reason;
+      if (String(reason?.message || reason).toLowerCase() === 'timeout') {
+        throw new LlmError(`请求超时（${timeoutMs}ms）`, { code: 'timeout' });
+      }
+    }
+    throw error;
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onAbort);
@@ -152,7 +180,8 @@ function endpointList(value: any) {
  * 带端点回退的 chat 重试。
  *
  * 行为（O19）：
- *   - `baseUrls` 可以是一个地址或地址数组；每个地址都会尝试 `retries + 1` 轮。
+ *   - `baseUrls` 可以是一个地址或地址数组；瞬态故障默认每端点最多尝试 2 次。
+ *   - 400/401/403/404、JSON/形状错误与 abort 不重试，也不切换端点。
  *   - 端点之间的切换**立即执行**（不发退避等待），因为换端点本身就是一次重试；
  *     同一端点内的重试才做指数退避。
  *   - 中途被 abort 就立刻抛出，不会继续试后面的端点。
@@ -163,7 +192,7 @@ function endpointList(value: any) {
  * @param {object} opts - 透传给 chat 的参数；其中 baseUrl 会被逐个替换
  * @param {{retries?:number, onEndpointFail?:(info:{baseUrl:string, error:Error})=>void}} [config]
  */
-async function chatRetry(opts: any, { retries = 2, onEndpointFail = null }: { retries?: number; onEndpointFail?: ((info: { baseUrl: string; error: Error }) => void) | null } = {}) {
+async function chatRetry(opts: any, { retries = 1, onEndpointFail = null }: { retries?: number; onEndpointFail?: ((info: { baseUrl: string; error: Error }) => void) | null } = {}) {
   const { baseUrls: _ignoredUrls, retries: _ignoredRetries, onEndpointFail: _ignoredHook, ...requestOpts } = opts || {};
   const endpoints = endpointList((opts as any)?.baseUrls ?? (opts as any)?.baseUrl);
   let lastErr: any;
@@ -175,6 +204,7 @@ async function chatRetry(opts: any, { retries = 2, onEndpointFail = null }: { re
       } catch (e: any) {
         lastErr = e;
         if (opts?.signal?.aborted) throw e;
+        if (classifyLlmError(e) !== 'transient') throw e;
         if (i === retries) break;
         await sleep(400 * 2 ** i + Math.random() * 200, opts?.signal);
       }
@@ -199,7 +229,7 @@ async function chatRetry(opts: any, { retries = 2, onEndpointFail = null }: { re
  * 换端点重发不会更聪明，那种情况应当直接失败让上层重试抽取。
  */
 async function chatJson(opts: any) {
-  const { onEndpointFail = null, retries = 2, ...chatOpts } = opts || {};
+  const { onEndpointFail = null, retries = 1, ...chatOpts } = opts || {};
   const { content, usage } = await chatRetry(chatOpts, { retries, onEndpointFail });
   return { value: parseJsonLoose(content), content, usage };
 }
@@ -318,7 +348,7 @@ function estimateTokens(text: any) {
 }
 
 module.exports = {
-  LlmError, chat, chatRetry, chatJson, parseJsonLoose, embed, rerank,
+  LlmError, classifyLlmError, chat, chatRetry, chatJson, parseJsonLoose, embed, rerank,
   toBlob, fromBlob, cosine, estimateTokens, resolveKey, joinUrl,
   endpointList, DEFAULT_BASE_URL, DEFAULT_TIMEOUT,
 };

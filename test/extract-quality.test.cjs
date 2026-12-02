@@ -595,6 +595,52 @@ test('O19：所有端点都失败时如实抛错（不静默成功）', async ()
   }
 });
 
+test('LLM 重试只覆盖瞬态故障，400 与坏响应不重复调用', async () => {
+  const originalFetch = globalThis.fetch;
+  const cases = [
+    { response: { ok: false, status: 400, text: async () => 'bad request' }, match: /400/ },
+    { response: { ok: true, status: 200, text: async () => 'not-json' }, match: /JSON/ },
+  ];
+  try {
+    for (const item of cases) {
+      let calls = 0;
+      globalThis.fetch = async () => { calls += 1; return item.response; };
+      await assert.rejects(() => llmModule.chatJson({
+        baseUrls: ['https://one.example/v1', 'https://two.example/v1'],
+        model: 'm', apiKey: 'k', messages: [],
+      }), item.match);
+      assert.equal(calls, 1, '永久错误既不能重试，也不能切备用端点');
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(llmModule.classifyLlmError(new llmModule.LlmError('bad', { status: 401 })), 'permanent');
+  assert.equal(llmModule.classifyLlmError(new llmModule.LlmError('down', { status: 503 })), 'transient');
+  assert.equal(llmModule.classifyLlmError(new Error('socket hang up')), 'transient');
+  assert.equal(llmModule.classifyLlmError(Object.assign(new Error('stop'), { name: 'AbortError' })), 'abort');
+});
+
+test('LLM 瞬态故障默认同端点仅补试一次，再进入备用端点', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  try {
+    globalThis.fetch = async (url) => {
+      calls.push(String(url));
+      if (String(url).startsWith('https://bad.example')) return { ok: false, status: 503, text: async () => 'down' };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }) };
+    };
+    const result = await llmModule.chatJson({
+      baseUrls: ['https://bad.example/v1', 'https://good.example/v1'],
+      model: 'm', apiKey: 'k', messages: [],
+    });
+    assert.deepEqual(result.value, { ok: true });
+    assert.equal(calls.filter((url) => url.startsWith('https://bad.example')).length, 2);
+    assert.equal(calls.filter((url) => url.startsWith('https://good.example')).length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('O19：extract 兼容直连把端点列表透传给 llm 客户端', async () => {
   const seen = [];
   const client = {

@@ -6,6 +6,7 @@ process.env.LM_RERANK = 'off';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { callLlmJson } = require('../dist/src/extract');
+const { LlmError } = require('../dist/src/llm');
 
 function fakeHostRoute(responseText = '{"ok":true}') {
   const calls = [];
@@ -115,4 +116,42 @@ test('fixed mode with no selected DSH provider goes direct without a doomed host
   });
   assert.deepEqual(value, { direct: true });
   assert.equal(serviceCalls, 0);
+});
+
+test('宿主返回坏 JSON 时不切换到直连重复计费', async () => {
+  const { calls, service } = fakeHostRoute('this is not JSON');
+  let directCalls = 0;
+  await assert.rejects(() => callLlmJson({
+    llm: {
+      resolveKey: async () => 'test-key',
+      chatJson: async () => { directCalls += 1; return { value: {} }; },
+    },
+    llmService: service,
+    cfg: { llmRoute: 'fixed', llmProvider: 'p', llmModel: 'm' },
+    system: 'Return JSON.', user: '{}',
+  }), /JSON/);
+  assert.equal(calls.length, 1);
+  assert.equal(directCalls, 0);
+});
+
+test('宿主明确返回普通 4xx 时不切换到直连', async () => {
+  let hostCalls = 0;
+  let directCalls = 0;
+  const service = {
+    async prepareCall() {
+      hostCalls += 1;
+      throw new LlmError('HTTP 400: invalid request', { status: 400, code: 'http_error' });
+    },
+  };
+  await assert.rejects(() => callLlmJson({
+    llm: {
+      resolveKey: async () => 'test-key',
+      chatJson: async () => { directCalls += 1; return { value: {} }; },
+    },
+    llmService: service,
+    cfg: { llmRoute: 'fixed', llmProvider: 'p', llmModel: 'm' },
+    system: 'Return JSON.', user: '{}',
+  }), /400/);
+  assert.equal(hostCalls, 1);
+  assert.equal(directCalls, 0);
 });

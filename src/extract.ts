@@ -949,8 +949,9 @@ async function callLlmJson({
       // 优先走 DSH：会话模式使用当前会话路由，固定模式使用目录中选定的路由。
       // 端点与凭据由 DSH provider 管理；旧版直连配置只在宿主调用不可用时回退。
       if (llmService && serviceRoute?.provider && serviceRoute?.model) {
+        let text: any;
         try {
-          const text = await callViaLlmService({
+          text = await callViaLlmService({
             llmService,
             route: serviceRoute,
             system,
@@ -961,16 +962,21 @@ async function callLlmJson({
             signal: controller.signal,
             sessionId,
           });
-          return parseLooseJson(text);
         } catch (e: any) {
           const aborted = Boolean(signal && signal.aborted) || controller.signal.aborted || e?.name === 'AbortError';
           if (aborted) throw e;
+          const status = Number(e?.status ?? e?.statusCode);
+          const code = String(e?.code || '').toLowerCase();
+          const badRequest = Number.isFinite(status) && status >= 400 && status < 500 && status !== 408 && status !== 429;
+          if (badRequest || ['bad_json', 'no_json', 'bad_shape', 'invalid_request', 'authentication', 'permission_denied'].includes(code)) throw e;
           const routeLabel = `${serviceRoute.provider}/${serviceRoute.model}`;
           log.warn(`[extract] DSH 模型路由 ${routeLabel} 调用失败，回退到兼容直连：${String(e?.message || e)}`);
           if (typeof onFallback === 'function') {
             try { onFallback({ reason: wantSessionRoute ? 'session-call-failed' : 'fixed-call-failed', route: routeLabel, error: String(e?.message || e).slice(0, 300) }); } catch { /* ignore */ }
           }
         }
+        // 调用已经成功时才解析；坏 JSON 不是路由故障，不能再向兼容直连发起第二次计费请求。
+        if (text !== undefined) return parseLooseJson(text);
       }
       const apiKey = await resolveLlmKey({ llm: client, cfg, credentials });
       // O19：兼容直连的端点列表（主地址 + 备用端点）。主 DSH 路由不走这里，
