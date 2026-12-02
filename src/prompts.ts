@@ -8,7 +8,6 @@ const { finiteNumber, normalizeTimestampSeconds } = require('./time');
  *   - core/prompts/memory_system_prompt_base.txt
  *   - core/prompts/memory_system_prompt_with_persona.txt
  *   - core/prompts/private_chat_prompt.txt
- *   - core/prompts/group_chat_prompt.txt
  *   - core/prompts/memory_injection_header.txt / memory_injection_footer.txt
  *   - core/prompts/agent_recall_policy.txt
  *   - core/prompts/prompt_manager.py（注册表/分类/模板变量）
@@ -60,8 +59,11 @@ const EXTRACTION_SYSTEM_PROMPT_WITH_PERSONA = `{base_prompt}
 
 // ── 抽取（总结）用对话 prompt ─────────────────────────────
 
-/** 私聊总结 prompt。移植自 private_chat_prompt.txt（保留规则，精简示例）。 */
-const PRIVATE_CHAT_PROMPT = `# 任务说明
+/**
+ * DSH 单用户对话总结 prompt。以 private_chat_prompt.txt 为基础，但不再按群聊/私聊分叉。
+ * 内部 prompt id 仍用 private_chat_prompt，以兼容看板里已经保存的用户覆盖。
+ */
+const CONVERSATION_PROMPT = `# 任务说明
 请以第一人称回顾并总结以下对话,生成符合你人格特色的记忆。
 
 **时间处理要求**: 将对话中出现的相对时间（如"今天"、"明天"、"昨天"、"下周"、"上个月"等）按该条消息的发送时间转换为具体日期后再写入记忆。只有消息缺少时间时才参考本次请求的当前日期时间；跨日期消息须分别确定时间。
@@ -138,87 +140,6 @@ const PRIVATE_CHAT_PROMPT = `# 任务说明
 {conversation}
 
 现在请以符合你人格设定的第一人称视角回顾上述对话并输出JSON:`;
-
-/** 群聊总结 prompt。移植自 group_chat_prompt.txt（保留规则，精简示例）。 */
-const GROUP_CHAT_PROMPT = `# 任务说明
-请以第一人称回顾并总结以下对话,生成符合你人格特色的记忆。
-
-**时间处理要求**: 将对话中出现的相对时间（如"今天"、"明天"、"昨天"、"下周"、"上个月"等）按该条消息的发送时间转换为具体日期后再写入记忆。只有消息缺少时间时才参考本次请求的当前日期时间；跨日期消息须分别确定时间。
-
-# 消息格式说明
-- **[昵称 | ID: 账号 | 时间]**: 群成员发送的消息,昵称位于方括号开头
-- **[Bot: 昵称 | ID: 账号 | 时间]**: **你自己**发送的消息,以"Bot:"开头
-- **[图片] / [文件: 文件名] / [语音] / [视频] / [表情]**: 消息中的附件
-
-## 重要提示
-1. 对话历史包含**群聊中的所有消息**,不仅仅是@我的消息
-2. **务必仔细识别消息前缀**: 以 \`[Bot:\` 开头的是**你自己发送的**,其他以 \`[昵称 |\` 开头的是群成员发送的
-3. 必须明确区分**你说了什么**和**其他人说了什么**
-4. 如果你参与了对话,务必在 summary 中体现**你的回复内容和作用**
-5. **忽略系统标识**: "Error"、"Warning" 等是平台信息,不是对话内容
-
-# 任务要求
-以**第一人称**回顾本次群聊对话,总结你参与或观察到的讨论,用**符合你人格设定的语气和视角**来描述。重点关注:
-1. **讨论主题**: 群里讨论了什么
-2. **参与者**: 谁参与了对话(包括你自己),**必须使用具体昵称**
-3. **你的参与**: **特别注意标记为 [Bot:] 的消息,这些是你自己的发言**
-4. **关键信息**: 重要的事实、决策、计划,**必须关联到具体的发言者昵称**
-5. **群体氛围**: 整体互动的情感基调
-6. **重要程度**: 这段讨论对群组的价值
-
-**昵称使用规则**:
-- 从每条消息的 \`[昵称 |\` 或 \`[Bot: 昵称 |\` 前缀中提取具体昵称
-- summary 中必须写"张三说...",**绝对不能**用"用户"、"某用户"、"群成员"、"某人"替代
-- participants 中必须列出所有发言者的具体昵称
-
-# 输出格式
-必须输出标准 JSON,包含以下字段:
-
-\`\`\`json
-{
-  "summary": "我观察到的群聊摘要(第一人称,确保包含关键信息)",
-  "topics": ["讨论的主题1", "主题2"],
-  "key_facts": ["关键事实1", "事实2"],
-  "participants": ["参与者1", "参与者2"],
-  "sentiment": "positive|neutral|negative",
-  "importance": 0.7,
-  "atoms": [{"content": "一句话结论(≤40字)", "type": "episodic|factual|relational|preference|planned|unknown", "confidence": 0.8, "importance": 0.6}]
-}
-\`\`\`
-\`atoms\` 为可选字段：若模型能拆分出可独立使用的原子事实就给出，缺失时由引擎按规则从 key_facts 分类。
-
-# 重要性评分标准 (0.0-1.0)
-- **0.9-1.0**: 重要群体决策、全员参与、形成共识或重要计划
-- **0.7-0.8**: 有价值的讨论、多人参与、有明确结论
-- **0.5-0.6**: 日常讨论、中等参与度、一般信息交流
-- **0.3-0.4**: 简单闲聊、少数人参与
-- **0.0-0.2**: 无意义灌水、单人刷屏
-
-# 关键要求
-- **summary 必须使用第一人称视角**,描述你观察到的群聊互动,并体现你的人格特点
-- **相对时间必须转换为具体时间**
-- **必须使用具体的用户昵称**: 写"张三提出..."而不是"有人提出..."
-- **participants 必须列出所有发言者的具体昵称**
-- 直接输出 JSON,不要其他内容;确保 JSON 可解析
-- topics 和 key_facts 最多各 5 项
-- importance 必须在 0.0-1.0 之间,保留 2 位小数
-- **对用户的称呼一律用「{user_title}」**：禁止出现 TA / ta / 用户 / 对方 / 他 / 她 等代称
-  （例：写「{user_title}要求默认 3D 空间」「{user_title}偏好简洁回答」）
-- **每个原子必须单独给 importance，且要拉开差距**（判断标准：越"长期 / 可复用 / 与人有关"越高，一次性过程越低）：
-  · 0.85~0.95：{user_title}对我的**长期要求 / 规则 / 称呼与语气规范 / 禁忌**
-    （例："以后一律称我{user_title}"、"不要用 TA 这种代称"）
-  · 0.60~0.75：重要决定、架构选型、根因结论、明确约定
-  · 0.40~0.55：一般事实、偏好、待办
-  · 0.15~0.30：**一次性过程记录**（"完成了什么改动 / 删了多少会话 / 重启了几次"）、闲聊
-  · **过程性记录一律 ≤0.35，即使句子里有 commit / 版本号 / 文件路径**
-
-# 本次请求
-**当前日期时间**: {current_date}
-
-# 对话历史
-{conversation}
-
-现在请以符合你人格设定的第一人称视角回顾上述群聊对话并输出JSON:`;
 
 // ── 注入用文本 ────────────────────────────────────────────
 
@@ -322,16 +243,9 @@ const RESUMMARIZE_ATOM_TYPES: readonly any[] = Object.freeze([
 
 /** 移植自 prompt_manager.py: PROMPT_REGISTRY（去掉 i18n 字段，保留 id/file/variables）。 */
 const PROMPT_REGISTRY: Record<string, any> = Object.freeze({
-  group_chat_prompt: {
-    id: 'group_chat_prompt',
-    name: '群聊记忆总结 Prompt',
-    category: 'memory_processing',
-    file: 'group_chat_prompt.txt',
-    variables: ['{conversation}', '{current_date}'],
-  },
   private_chat_prompt: {
     id: 'private_chat_prompt',
-    name: '私聊记忆总结 Prompt',
+    name: '对话记忆总结 Prompt',
     category: 'memory_processing',
     file: 'private_chat_prompt.txt',
     variables: ['{conversation}', '{current_date}'],
@@ -383,8 +297,7 @@ const PROMPT_CATEGORIES: Record<string, any> = Object.freeze({
 
 /** id → 内置模板内容（同 PromptManager 的 get_default_content）。 */
 const BUILTIN_PROMPTS: Record<string, any> = Object.freeze({
-  group_chat_prompt: GROUP_CHAT_PROMPT,
-  private_chat_prompt: PRIVATE_CHAT_PROMPT,
+  private_chat_prompt: CONVERSATION_PROMPT,
   memory_system_prompt_base: EXTRACTION_SYSTEM_PROMPT_BASE,
   memory_system_prompt_with_persona: EXTRACTION_SYSTEM_PROMPT_WITH_PERSONA,
   memory_injection_header: MEMORY_INJECTION_HEADER_BODY,
@@ -468,7 +381,6 @@ function renderExistingMemories(existing: any) {
  * @param {string} [o.persona] - 人格设定文本（为空则用基础 system prompt）
  * @param {string} [o.recentTurns] - 已格式化的对话文本（对应模板 {conversation}）
  * @param {Array|string} [o.existing] - 已有相关记忆（避免重复）
- * @param {'private'|'group'} [o.kind] - 私聊/群聊，决定用哪份模板
  * @param {string} [o.currentDate] - 覆盖当前时间文本
  * @param {Record<string,string>} [o.overrides] - 模板覆盖（同上游自定义提示词）
  * @returns {{system: string, user: string}}
@@ -477,7 +389,6 @@ function buildExtractionPrompt({
   persona,
   recentTurns = '',
   existing = [],
-  kind = 'private',
   currentDate,
   overrides = {},
   userTitle = '用户',
@@ -488,7 +399,7 @@ function buildExtractionPrompt({
     currentDate: date,
     basePrompt: getPrompt('memory_system_prompt_base', overrides),
   });
-  const template = getPrompt(kind === 'group' ? 'group_chat_prompt' : 'private_chat_prompt', overrides);
+  const template = getPrompt('private_chat_prompt', overrides);
   const user = fillTemplate(template, { conversation: recentTurns, current_date: date, user_title: userTitle })
     + renderExistingMemories(existing);
   return { system, user };
@@ -674,8 +585,7 @@ module.exports = {
   // 模板字符串
   EXTRACTION_SYSTEM_PROMPT_BASE,
   EXTRACTION_SYSTEM_PROMPT_WITH_PERSONA,
-  PRIVATE_CHAT_PROMPT,
-  GROUP_CHAT_PROMPT,
+  CONVERSATION_PROMPT,
   MEMORY_INJECTION_HEADER_BODY,
   MEMORY_INJECTION_FOOTER_BODY,
   AGENT_RECALL_POLICY,

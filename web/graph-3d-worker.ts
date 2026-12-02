@@ -9,7 +9,7 @@
 
    注意：这个文件的产物被 esbuild 打成 IIFE 字符串，注入进主 bundle 的
    __GRAPH_3D_WORKER_SOURCE__，主线程用 Blob + ObjectURL 起 Worker。
-   —— AstrBot 的插件页跑在不透明 origin 里，不能用 `new Worker("...js")`
+   —— 嵌入式看板可能跑在不透明 origin 里，不能用 `new Worker("...js")`
    走相对路径，所以必须走 Blob。
 
    分片迭代：一次 tick 8 步就让出事件循环，主线程有活干、页面不冻。

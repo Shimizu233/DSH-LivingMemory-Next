@@ -365,10 +365,10 @@ function validateSummaryQuality(data: any, participantNames: any = []) {
  * 缺字段补默认值，类型收口，并附 quality 标记。
  *
  * @param {unknown} raw
- * @param {{isGroupChat?:boolean, participantNames?:Iterable<string>}} [o]
+ * @param {{participantNames?:Iterable<string>}} [o]
  * @returns {Record<string, any>}
  */
-function normalizeParsedSummary(raw: any, { isGroupChat = false, participantNames = [] }: any = {}) {
+function normalizeParsedSummary(raw: any, { participantNames = [] }: any = {}) {
   let data: any;
   if (Array.isArray(raw)) data = { atoms: raw };
   else if (raw && typeof raw === 'object') data = { ...raw };
@@ -385,8 +385,8 @@ function normalizeParsedSummary(raw: any, { isGroupChat = false, participantName
   data.atoms = Array.isArray(data.atoms) ? data.atoms.filter((item: any) => item && typeof item === 'object') : [];
   data.superseded_memory_ids = [...new Set(ensureList(data.superseded_memory_ids)
     .map(Number).filter((id: any) => Number.isInteger(id) && id > 0))];
-  // DSH 侧没有 AstrBot 的 sender-identity 图层，私聊也保留 participants（用于图谱人物节点）
-  data.interaction_type = isGroupChat ? 'group_chat' : 'private_chat';
+  // DSH 是单用户 Agent；保留 participants 供图谱人物节点使用，不再按平台群聊分叉。
+  data.interaction_type = 'private_chat';
   // 既有参与者（真实昵称）也要参与豁免判断：模型给的 participants 未必全
   const namesForQuality: any = [
     ...(participantNames || []),
@@ -540,17 +540,6 @@ function formatMessages(messages: any, { maxChars }: any = {}) {
     text = `…（更早的对话已按上限截断）\n${text.slice(text.length - budget)}`;
   }
   return text;
-}
-
-/** 多个不同发送者 → 视为群聊（DSH 侧没有 AstrBot 的 MessageType，用启发式）。 */
-function detectGroupChat(messages: any) {
-  const senders = new Set();
-  for (const message of Array.isArray(messages) ? messages : []) {
-    const id = String(message?.sender_id || '').trim();
-    if (id) senders.add(id);
-    if (senders.size > 1) return true;
-  }
-  return false;
 }
 
 /**
@@ -1259,12 +1248,12 @@ class MemoryExtractor {
    * 抽取某会话的未抽取消息。
    *
    * @param {string} sessionId
-   * @param {{force?:boolean, signal?:AbortSignal, personaId?:string|null, kind?:'private'|'group'}} [o]
+   * @param {{force?:boolean, signal?:AbortSignal, personaId?:string|null}} [o]
    * @returns {Promise<{skipped:boolean, created:number, merged:number, ids:number[],
    *   messages?:number, atoms?:number, embedded?:number, failed?:boolean, aborted?:boolean,
    *   error?:string, reason?:string, elapsedMs?:number}>}
    */
-  async run(sessionId: any, { force = false, signal, personaId = null, kind }: any = {}) {
+  async run(sessionId: any, { force = false, signal, personaId = null }: any = {}) {
     const startedAt = Date.now();
     const sid = String(sessionId || '').trim();
     if (!sid) {
@@ -1339,7 +1328,6 @@ class MemoryExtractor {
       const pendingWin = state.extract_pending && typeof state.extract_pending === 'object' ? state.extract_pending : null;
       const retryCount = Number(pendingWin?.retryCount || 0);
 
-      const groupChat = kind ? kind === 'group' : detectGroupChat(messages);
       const conversation = formatMessages(messages, { maxChars: num(this.cfg.extractMaxBufferChars, DEFAULT_MAX_BUFFER_CHARS) });
       if (!conversation) {
         // 全是空消息：直接标记以便不再反复占位（无内容可抽）
@@ -1359,7 +1347,6 @@ class MemoryExtractor {
           sessionId: sid,
           messages: messages.length,
           force: Boolean(force),
-          groupChat,
           segment: segmentIndex + 1,
           splitReason: plan.reason,
           retryCount,
@@ -1372,13 +1359,12 @@ class MemoryExtractor {
           conversation,
           sessionId: sid,
           personaId,
-          groupChat,
           source: 'auto',
           signal,
           participantNames: participantNamesOf(messages),
         });
         const persisted = await this._persist({
-          parsed, sessionId: sid, personaId, groupChat, source: 'auto', messages, signal,
+          parsed, sessionId: sid, personaId, source: 'auto', messages, signal,
         });
         // 只有成功落库才推进游标（失败时消息保持未抽取，下一轮重试）
         dbm.markExtracted(this.db, messages.map((m: any) => m.id));
@@ -1552,10 +1538,10 @@ class MemoryExtractor {
    *
    * @param {string} text
    * @param {{sessionId?:string|null, personaId?:string|null, source?:string,
-   *          signal?:AbortSignal, kind?:'private'|'group'}} [o]
+   *          signal?:AbortSignal}} [o]
    */
   async extractText(text: any, {
-    sessionId = null, personaId = null, source = 'manual', signal, kind = 'private',
+    sessionId = null, personaId = null, source = 'manual', signal,
   }: any = {}) {
     const startedAt = Date.now();
     const content = String(text || '').trim();
@@ -1575,10 +1561,10 @@ class MemoryExtractor {
     });
     try {
       const parsed = await this._complete({
-        conversation, sessionId, personaId, groupChat: kind === 'group', source, signal,
+        conversation, sessionId, personaId, source, signal,
       });
       const persisted = await this._persist({
-        parsed, sessionId, personaId, groupChat: kind === 'group', source, messages: [], signal,
+        parsed, sessionId, personaId, source, messages: [], signal,
       });
       this._updateOp(opId, {
         status: 'done',
@@ -1643,14 +1629,13 @@ class MemoryExtractor {
    * 调用模型拿结构化总结；带超时与取消（cfg.extractTimeoutMs）。
    * @returns {Promise<Record<string, any>>} 规范化后的 parsed summary
    */
-  async _complete({ conversation, sessionId, personaId, groupChat, source, signal, participantNames = [] }: any) {
+  async _complete({ conversation, sessionId, personaId, source, signal, participantNames = [] }: any) {
     const existing = this._recentMemoriesForPrompt(sessionId);
     const { system, user } = prompts.buildExtractionPrompt({
       persona: this.cfg.persona || null,
       userTitle: this.cfg.userTitle || '用户',
       recentTurns: conversation,
       existing,
-      kind: groupChat ? 'group' : 'private',
       // 看板里保存的自定义提示词覆盖（meta 键 dashboard.prompts，由 index.js 注入）
       overrides: this.cfg.promptOverrides || {},
     });
@@ -1699,7 +1684,7 @@ class MemoryExtractor {
         try { this.diag({ ev: 'llm-fallback', sid: sessionId, ...info }); } catch { /* ignore */ }
       },
     });
-    const parsed = normalizeParsedSummary(value, { isGroupChat: groupChat, participantNames });
+    const parsed = normalizeParsedSummary(value, { participantNames });
     parsed.source = source;
     if (parsed.quality === 'low') {
       // O17：拒绝要留**可定位**的原因，光说「质量 low」没法改
@@ -1740,7 +1725,7 @@ class MemoryExtractor {
    * 把规范化后的总结拆成原子并写库（含 FTS / 图谱 / 可选向量）。
    * @returns {Promise<{created:number, merged:number, ids:number[], atoms:number, embedded:number}>}
    */
-  async _persist({ parsed, sessionId, personaId, groupChat, source, messages = [], signal = null }: any) {
+  async _persist({ parsed, sessionId, personaId, source, messages = [], signal = null }: any) {
     const atoms = this._atomsFromParsed(parsed, { sessionId, personaId });
     const ids: any = [];
     const supersededIds = Array.isArray(parsed.superseded_memory_ids) ? parsed.superseded_memory_ids : [];
@@ -1772,7 +1757,7 @@ class MemoryExtractor {
         entities: graph.dedupePreserveOrder(item.entities || []).slice(0, 8),
         topics: ensureList(parsed.topics).slice(0, 6),
         sentiment: parsed.sentiment,
-        interaction_type: parsed.interaction_type || (groupChat ? 'group_chat' : 'private_chat'),
+        interaction_type: parsed.interaction_type || 'private_chat',
         summary_quality: parsed.quality,
         summary_schema_version: 'v2',
         ...(item.atom_full ? { atom_full: item.atom_full } : {}),
@@ -2388,7 +2373,6 @@ module.exports = {
   buildRichContent,
   formatMessages,
   formatSenderInfo,
-  detectGroupChat,
   participantNamesOf,
   contentSimilarity,
   embeddingMode,

@@ -548,6 +548,10 @@ test('prompts：抽取模板填充与注入块构造', () => {
   assert.ok(built.user.includes('明天去滑雪场'));
   assert.ok(built.user.includes('已有相关记忆'));
   assert.ok(!built.user.includes('{conversation}'), '占位符应被替换');
+  assert.ok(!built.user.includes('群聊'), '兼容传入 kind=group 时也必须使用单用户对话模板');
+  assert.equal(prompts.PROMPT_REGISTRY.group_chat_prompt, undefined);
+  assert.equal(prompts.BUILTIN_PROMPTS.group_chat_prompt, undefined);
+  assert.equal(prompts.PROMPT_REGISTRY.private_chat_prompt.name, '对话记忆总结 Prompt');
 
   assert.equal(prompts.buildInjectionBlock([]), '');
   const block = prompts.buildInjectionBlock([{ content: '张三喜欢滑雪', meta: { importance: 0.8 } }]);

@@ -250,7 +250,7 @@ export default class Graph3D {
 
     this._buildBackdrop();
 
-    /* AstrBot 插件页是不透明 origin，相对路径起不了 Worker，只能走 Blob。 */
+    /* 嵌入式看板可能是不透明 origin，相对路径起不了 Worker，只能走 Blob。 */
     this._workerUrl = URL.createObjectURL(new Blob([__GRAPH_3D_WORKER_SOURCE__], { type: "text/javascript" }));
     this.worker = new Worker(this._workerUrl);
     this.worker.onmessage = ({ data }: MessageEvent<LayoutMessage>) => this._onLayout(data);

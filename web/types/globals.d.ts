@@ -10,8 +10,6 @@ interface Window {
   GraphTopology?: any;
   GraphLayoutCore?: any;
   GraphUI?: any;
-  AstrBotPluginView?: unknown;
-  AstrBotPluginPage?: unknown;
 }
 
 declare const GraphShared: any;

@@ -11,7 +11,6 @@ interface ApiEnvelope {
   data?: any;
   error?: string;
   message?: string;
-  status?: "ok" | "error";
 }
 
 /** 一次 HTTP 请求的选项。 */
@@ -36,7 +35,6 @@ interface MemoryRecord {
   created_at?: string;
   updated_at?: string;
   session_id?: string | number;
-  persona_id?: string | number;
   origin?: string;
   summary_quality?: string;
   consolidated_count?: number;
@@ -65,7 +63,6 @@ interface MemoryDetail extends MemoryRecord {
   status?: string;
   memory_type?: string;
   session_id?: string;
-  persona_id?: string;
   created_at?: string;
   updated_at?: string;
   key_facts?: string[];
@@ -144,7 +141,6 @@ interface BatchEditPayload {
 /** 外观模块（appearance.js）暴露在 window 上的接口。 */
 interface LMAppearanceApi {
   init(): void;
-  setContext(context: unknown): void;
   [key: string]: any;
 }
 

@@ -189,7 +189,6 @@ export class PeekPanel {
         importance_scale: memory.importance_scale,
         status: memory.status || rawMeta.status || "active",
         session_id: rawMeta.session_id || "--",
-        persona_id: rawMeta.persona_id || "--",
         created_at: memory.created_at || "--",
         updated_at: memory.updated_at || "--",
         key_facts: Array.isArray(rawMeta.key_facts) ? rawMeta.key_facts : [],
@@ -231,7 +230,6 @@ export class PeekPanel {
     const created = detail.created_at || "--";
     const updated = detail.updated_at || "--";
     const sessionId = detail.session_id || "--";
-    const personaId = detail.persona_id || "--";
     const keyFacts = detail.key_facts || [];
     const topics = detail.topics || [];
     const editHistory = detail.update_history || [];
@@ -287,9 +285,9 @@ export class PeekPanel {
       sourceMessages.forEach((message: any) => {
         const sender = message.sender_name || message.sender_id || message.role || "--";
         const time = message.timestamp ? new Date(message.timestamp * 1000).toLocaleString() : "--";
-        const isBot = Boolean(message.is_bot_message) || message.role === "assistant";
+        const isAssistant = Boolean(message.is_bot_message) || message.role === "assistant";
         html += '<div class="edit-history-item"><span class="edit-history-time">' + esc(time) + '</span>';
-        html += '<span class="edit-history-desc">' + (isBot ? '<span class="origin-tag">' + esc(window.t("detail.botMessage")) + '</span> ' : "") + '<strong>' + esc(String(sender)) + '</strong> ' + esc(String(message.content || "")) + '</span></div>';
+        html += '<span class="edit-history-desc">' + (isAssistant ? '<span class="origin-tag">' + esc(window.t("detail.assistantMessage")) + '</span> ' : "") + '<strong>' + esc(String(sender)) + '</strong> ' + esc(String(message.content || "")) + '</span></div>';
       });
       html += '</div></details>';
     }
@@ -311,7 +309,6 @@ export class PeekPanel {
       html += metaItem(window.t("detail.previousId"), esc(String(previousId)), true);
     }
     html += metaItem(window.t("detail.sessionId"), '<span style="font-size:11px;font-family:monospace">' + esc(String(sessionId)) + '</span>', true);
-    html += metaItem(window.t("detail.personaId"), '<span style="font-size:11px;font-family:monospace">' + esc(String(personaId)) + '</span>', true);
     html += metaItem(window.t("detail.created"), esc(created), true);
     html += metaItem(window.t("detail.updated"), esc(updated), true);
     html += '</div></div>';

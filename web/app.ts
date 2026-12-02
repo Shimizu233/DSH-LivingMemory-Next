@@ -161,14 +161,14 @@ interface GraphStatsResponse {
 
   function normalizeLocale(this: any, locale: unknown): string {
     const lang = String(locale || "").split("-")[0];
-    return ["zh", "en", "ru"].includes(lang) ? lang : "zh";
+    return ["zh", "en", "ru", "ja"].includes(lang) ? lang : "zh";
   }
 
   function getCurrentLanguage(this: any): string {
     if (typeof window.getLanguage === "function") {
       return window.getLanguage();
     }
-    return normalizeLocale(api.bridge?.getLocale?.());
+    return normalizeLocale(navigator.language);
   }
 
   function initSidebar(this: any): void {
@@ -289,20 +289,6 @@ interface GraphStatsResponse {
       try { window.LMAppearance.init(); }
       catch (error: any) { console.error('[livingmemory] appearance init failed', error); }
     }
-    const context = await api.ready();
-
-    if (api.bridge && typeof api.bridge.onContext === "function") {
-      api.bridge.onContext((ctx: any) => {
-        window.LMAppearance.setContext(ctx);
-
-        if (ctx && ctx.locale) {
-          updateLanguageMenu();
-        }
-      });
-    }
-
-    window.LMAppearance.setContext(context);
-
     initSidebar();
 
     memoryPage.initEventListeners();

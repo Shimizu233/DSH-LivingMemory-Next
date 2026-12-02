@@ -525,8 +525,10 @@ test('prompts 读写（存 meta 表）', async () => {
   assert.ok(Array.isArray(list.json.data.prompts));
   assert.ok(list.json.data.prompts.length >= 3);
   assert.ok(Array.isArray(list.json.data.categories));
+  assert.equal(list.json.data.prompts.some((entry) => entry.id === 'group_chat_prompt'), false);
   const first = list.json.data.prompts[0];
-  assert.equal(typeof first.id, 'string');
+  assert.equal(first.id, 'private_chat_prompt');
+  assert.equal(first.name, '对话记忆总结 Prompt');
   assert.equal(first.is_custom, false);
 
   const saved = await call(ws, 'POST', `${BASE}/api/prompts`, {
@@ -548,6 +550,8 @@ test('prompts 读写（存 meta 表）', async () => {
 
   const missing = await call(ws, 'GET', `${BASE}/api/prompts/detail?id=unknown-id`);
   assert.equal(missing.status, 404);
+  const removedGroup = await call(ws, 'GET', `${BASE}/api/prompts/detail?id=group_chat_prompt`);
+  assert.equal(removedGroup.status, 404);
 });
 
 // ── 整合 / 备份 / 配置 ──────────────────────────────────────
@@ -768,7 +772,7 @@ test('web/ 资产就位且无上游接口前缀残留', () => {
   assert.deepEqual(offenders, [], `仍有上游接口前缀: ${offenders.join(', ')}`);
 });
 
-test('看板设置页已删除，源码、构建产物与导航完整', () => {
+test('看板仅保留 DSH 单用户功能，源码、构建产物与导航完整', () => {
   const webRoot = api.WEB_ROOT;
   const sourceRoot = path.join(__dirname, '..', 'web');
   const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
@@ -777,23 +781,26 @@ test('看板设置页已删除，源码、构建产物与导航完整', () => {
   assert.ok(!html.includes('id="page-settings"'));
   assert.ok(!fs.existsSync(path.join(webRoot, 'modules', 'settings-page.js')));
   assert.ok(!fs.existsSync(path.join(sourceRoot, 'modules', 'settings-page.ts')));
-  const assertNoSettings = (root) => {
+  const forbidden = [
+    'SettingsPage', 'settings-page', 'nav.settings', 'nav.profile', 'nav.diagnostics',
+    'settings.group', 'settings.adapter', 'AstrBotPlugin', 'detail.personaId',
+    'detail.botMessage', 'group_chat_prompt', '群聊记忆总结', '私聊记忆总结',
+  ];
+  const assertFrontendClean = (root) => {
     for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
       const full = path.join(root, entry.name);
       if (entry.isDirectory()) {
-        assertNoSettings(full);
+        assertFrontendClean(full);
         continue;
       }
       if (!/\.(?:ts|js|css|html)$/i.test(entry.name)) continue;
       const rel = path.relative(sourceRoot, full);
       const text = fs.readFileSync(full, 'utf8');
-      assert.ok(!text.includes('SettingsPage'), `${rel} 仍有 SettingsPage 引用`);
-      assert.ok(!text.includes('settings-page'), `${rel} 仍有 settings-page 引用`);
-      assert.ok(!text.includes('nav.settings'), `${rel} 仍有设置页翻译键`);
+      for (const marker of forbidden) assert.ok(!text.includes(marker), `${rel} 仍有平台/废弃配置残留: ${marker}`);
     }
   };
-  assertNoSettings(sourceRoot);
-  assertNoSettings(webRoot);
+  assertFrontendClean(sourceRoot);
+  assertFrontendClean(webRoot);
   for (const match of html.matchAll(/data-page="([^"]+)"/g)) {
     assert.ok(html.includes(`id="page-${match[1]}"`), `导航缺少对应页面: ${match[1]}`);
   }

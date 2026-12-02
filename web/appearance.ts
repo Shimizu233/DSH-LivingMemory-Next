@@ -17,7 +17,6 @@
   let custom: Record<string, any> = {};
   let css = "";
   let image = "";
-  let hostDark: boolean | undefined;
   let dialog: any;
   let cssElement: HTMLStyleElement | undefined;
   let panelStyles: Promise<unknown> | undefined;
@@ -115,7 +114,7 @@
   }
 
   function apply(this: any) {
-    const theme = mode === "system" ? ((hostDark ?? media.matches) ? "dark" : "light") : mode;
+    const theme = mode === "system" ? (media.matches ? "dark" : "light") : mode;
     if (root.dataset.style !== style) root.dataset.style = style;
     if (root.dataset.theme !== theme) root.dataset.theme = theme;
     setAttr("wallpaper", custom.wallpaper);
@@ -218,12 +217,6 @@
   });
 
   window.LMAppearance = {
-    setContext(context: any) {
-      if (context && typeof context.isDark === "boolean") {
-        hostDark = context.isDark;
-        apply();
-      }
-    },
     init() {
       dialog = document.getElementById("appearance-dialog")!;
       panelStyles = new Promise((resolve: any) => {

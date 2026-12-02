@@ -1451,8 +1451,8 @@ const PROMPT_CATALOG_FALLBACK: readonly any[] = Object.freeze([
   {
     id: 'private_chat_prompt',
     category: 'memory_processing',
-    name: '私聊记忆总结 Prompt',
-    name_en: 'Private chat memory prompt',
+    name: '对话记忆总结 Prompt',
+    name_en: 'Conversation memory prompt',
     usage_note: '必须要求 LLM 输出 JSON：summary/topics/key_facts/sentiment/importance。',
     variables: ['{conversation}', '{current_date}'],
   },
@@ -1491,16 +1491,10 @@ const PROMPT_DEFAULT_FALLBACK: Record<string, any> = Object.freeze({
 
 /** 上游 PROMPT_REGISTRY 里的说明文案（registry 本身只带 id/name/category/variables）。 */
 const PROMPT_NOTES: Record<string, any> = Object.freeze({
-  group_chat_prompt: {
-    name_en: 'Group chat memory prompt',
-    description: '群聊场景下总结对话历史、提取结构化记忆的提示词模板',
-    description_en: 'Summarise group-chat history into structured memories',
-    usage_note: '⚠️ 必须要求 LLM 输出 JSON：summary/topics/key_facts/sentiment/importance/participants。',
-  },
   private_chat_prompt: {
-    name_en: 'Private chat memory prompt',
-    description: '私聊场景下总结对话历史、提取结构化记忆的提示词模板',
-    description_en: 'Summarise private-chat history into structured memories',
+    name_en: 'Conversation memory prompt',
+    description: '总结 DSH 单用户对话历史、提取结构化记忆的提示词模板',
+    description_en: 'Summarise DSH single-user conversations into structured memories',
     usage_note: '⚠️ 必须要求 LLM 输出 JSON：summary/topics/key_facts/sentiment/importance。',
   },
   memory_system_prompt_base: {
@@ -1513,7 +1507,7 @@ const PROMPT_NOTES: Record<string, any> = Object.freeze({
     name_en: 'Memory processor persona system prompt',
     description: '记忆总结时使用的系统提示词完整模板，包含人格设定部分',
     description_en: 'Full system prompt with the persona section',
-    usage_note: '仅当配置了 Bot 人格时使用。{base_prompt}/{persona_prompt}/{current_date} 会被替换。',
+    usage_note: '仅当配置了 Agent 人格时使用。{base_prompt}/{persona_prompt}/{current_date} 会被替换。',
   },
   memory_injection_header: {
     name_en: 'Memory injection header',

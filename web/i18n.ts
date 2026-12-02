@@ -3,7 +3,6 @@
 (() => {
   const LANG_KEY = "lmem_lang";
   const SUPPORTED: any = ["zh", "en", "ru", "ja"];
-  let urlLanguageOverride = false;
 
   const MSG: any = {
     /* ---- Common ---- */
@@ -99,57 +98,10 @@
 
     /* ---- Navigation ---- */
     "nav.memory":         { zh: "记忆管理", en: "Memory", ru: "Память" },
-    "nav.menu": {"zh": "菜单", "en": "Menu", "ru": "Меню"},
     "nav.graph":          { zh: "知识图谱", en: "Knowledge Graph", ru: "Граф знаний" },
     "nav.system":         { zh: "系统概览", en: "System", ru: "Система" },
     "nav.recall":         { zh: "召回测试", en: "Recall Test", ru: "Тест поиска" },
     "nav.prompts":        { zh: "提示词管理", en: "Prompts", ru: "Промпты" },
-    "nav.profile":        { zh: "用户档案", en: "Profiles", ru: "Профили" },
-    "nav.diagnostics":    { zh: "诊断", en: "Diagnostics", ru: "Диагностика" },
-    "settings.save":      { zh: "保存设置", en: "Save", ru: "Сохранить" },
-    "settings.adapterUnassigned": {"zh":"未归属","en":"Unassigned","ru":"Не назначено"},
-    "settings.adapterOwnership": {"zh": "记忆归属", "en": "Memory ownership", "ru": "Принадлежность старой памяти"},
-    "settings.adapterUnknown": {"zh": "无来源作用域", "en": "Unknown source scope", "ru": "Источник неизвестен"},
-    "settings.adapterAssign": {"zh": "分配归属", "en": "Assign ownership", "ru": "Назначить"},
-    "settings.adapterCount": {"zh": "{0} 条记忆", "en": "{0} memories", "ru": "{0} записей"},
-    "settings.groupListEmpty": {"zh": "还没有记录到群聊：先在群里正常对话几次", "en": "No groups recorded yet — chat in a group first", "ru": "Группы ещё не записаны — сначала пообщайтесь в группе"},
-    "settings.saved":     { zh: "配置已保存，请重载插件", en: "Saved — reload the plugin to apply everywhere", ru: "Сохранено — перезагрузите плагин" },
-    "settings.saveFailed": { zh: "保存配置失败", en: "Failed to save settings", ru: "Не удалось сохранить настройки" },
-    "settings.loading":   { zh: "正在加载配置…", en: "Loading settings…", ru: "Загрузка настроек…" },
-    "settings.loadFailed": { zh: "加载配置失败", en: "Failed to load settings", ru: "Не удалось загрузить настройки" },
-    "settings.empty":     { zh: "暂无可配置项", en: "No settings available", ru: "Нет доступных настроек" },
-    "settings.invalidValue": { zh: "配置项 {0} 的值无效", en: "Invalid value for {0}", ru: "Недопустимое значение для {0}" },
-    "settings.defaultValue": { zh: "默认值", en: "Default", ru: "По умолчанию" },
-    "settings.restoreDefault": { zh: "恢复默认", en: "Restore default", ru: "Сбросить" },
-    "settings.reloadRequired": { zh: "需重载插件", en: "Reload required", ru: "Нужна перезагрузка" },
-    "settings.dangerTitle": { zh: "确认保存危险配置？", en: "Save risky settings?", ru: "Сохранить опасные настройки?" },
-    "settings.dangerKeepOriginal": { zh: "记忆整合会直接删除被合并的旧记忆，无法恢复。", en: "Consolidation will delete merged source memories; this cannot be undone.", ru: "Интеграция удалит исходные памяти без возможности восстановления." },
-    "settings.dangerAutoCleanup": { zh: "自动清理会永久删除久远且低重要性的记忆。", en: "Auto-cleanup permanently deletes old, low-importance memories.", ru: "Автоочистка навсегда удалит старые малозначимые памяти." },
-    "settings.dangerGraphOff": { zh: "关闭图记忆会停用图谱检索与图谱视图。", en: "Disabling graph memory turns off graph retrieval and the graph view.", ru: "Отключение графа памяти отключит графовый поиск и просмотр графа." },
-    "settings.saveCancelled": { zh: "已取消保存", en: "Save cancelled", ru: "Сохранение отменено" },
-    "settings.searchPlaceholder": { zh: "搜索配置项…", en: "Search settings…", ru: "Поиск настроек…" },
-    "settings.expandAll": { zh: "展开全部", en: "Expand all", ru: "Развернуть всё" },
-    "settings.collapseAll": { zh: "收起全部", en: "Collapse all", ru: "Свернуть всё" },
-    "settings.noMatches": { zh: "没有匹配的配置项", en: "No matching settings", ru: "Нет подходящих настроек" },
-    "settings.quickTitle": { zh: "常用设置", en: "Common settings", ru: "Частые настройки" },
-    "settings.tabAll": { zh: "全部配置", en: "All", ru: "Все" },
-    "settings.tabQuick": { zh: "常用推荐", en: "Quick", ru: "Частые" },
-    "settings.tabModified": { zh: "仅显示已修改", en: "Modified only", ru: "Только измененные" },
-    "settings.matchesCount": { zh: "找到 {0} 项匹配", en: "Found {0} matches", ru: "Найдено: {0}" },
-    "settings.clearSearch": { zh: "清除搜索", en: "Clear", ru: "Очистить" },
-    "settings.noModified": { zh: "当前配置项均为默认值", en: "All settings are at default values", ru: "Все настройки имеют значения по умолчанию" },
-    "settings.modifiedBadge": { zh: "已修改", en: "Modified", ru: "Изменено" },
-    "settings.catOther": { zh: "其他配置", en: "Other settings", ru: "Другие настройки" },
-
-    /* ---- User profiles ---- */
-    "settings.advancedTitle": { zh: "高级设置（按类别折叠）", en: "Advanced settings (grouped and collapsed)", ru: "Расширенные настройки (по категориям)" },
-    "settings.catMemory": { zh: "记忆生成与生命周期", en: "Memory generation and lifecycle", ru: "Создание и жизненный цикл памяти" },
-    "settings.catRecall": { zh: "召回与工具", en: "Recall and tools", ru: "Поиск и инструменты" },
-    "settings.catGraph": { zh: "图谱与原子", en: "Graph and atoms", ru: "Граф и атомы" },
-    "settings.catScope": { zh: "访问与隔离", en: "Access and isolation", ru: "Доступ и изоляция" },
-    "settings.catSystem": { zh: "系统与维护", en: "System and maintenance", ru: "Система и обслуживание" },
-
-
     /* ---- Stats ---- */
     "stats.total":        { zh: "总记忆", en: "Total", ru: "Всего" },
     "stats.active":       { zh: "活跃", en: "Active", ru: "Активно" },
@@ -344,7 +296,6 @@
 
 
     /* ---- Graph Bridge Error ---- */
-    "graph.bridgeError":  { zh: "看板桥接不可用，请通过 DSH 的记忆标签重新打开。", en: "The dashboard bridge is unavailable. Reopen it from the DSH Memory tab.", ru: "Мост панели недоступен. Откройте её заново через вкладку Memory в DSH." },
 
     /* ---- Recall Test ---- */
     "recall.queryPh":     { zh: "输入查询语句测试召回效果", en: "Enter a query to test recall", ru: "Введите запрос для проверки поиска" },
@@ -365,13 +316,11 @@
 
 
     /* ---- Bridge Error ---- */
-    "bridge.error":       { zh: "看板桥接不可用，请通过 DSH 的记忆标签重新打开", en: "The dashboard bridge is unavailable. Reopen it from the DSH Memory tab", ru: "Мост панели недоступен. Откройте её заново через вкладку Memory в DSH" },
 
     /* ---- Misc ---- */
     "misc.requestFailed": { zh: "请求失败", en: "Request failed", ru: "Ошибка запроса" },
     "misc.statsFail":     { zh: "获取统计信息失败", en: "Failed to fetch stats", ru: "Не удалось получить статистику" },
     "misc.fetchMemoriesFail":{ zh: "获取记忆失败", en: "Failed to fetch memories", ru: "Не удалось загрузить память" },
-    "notReady.message":   { zh: "插件尚未初始化完成：请在 DSH 的记忆设置中配置向量服务并等待初始化完成。", en: "The plugin is not ready yet: configure embeddings in DSH Memory settings and wait for initialization.", ru: "Плагин ещё не готов: настройте embeddings в параметрах DSH Memory и дождитесь инициализации." },
 
     /* ---- System ---- */
     "system.importanceDistribution":{ zh: "重要性分布", en: "Importance Distribution", ru: "Распределение важности" },
@@ -432,14 +381,13 @@
     "detail.cancelBtn":   { zh: "取消", en: "Cancel", ru: "Отмена" },
     "detail.memoryTitle": { zh: "记忆 #{0}", en: "Memory #{0}", ru: "Память #{0}" },
     "detail.sessionId":   { zh: "会话 ID", en: "Session ID", ru: "ID сессии" },
-    "detail.personaId":   { zh: "人格 ID", en: "Persona ID", ru: "ID персоны" },
     "origin.agent":       { zh: "Agent 写入", en: "Agent", ru: "Агент" },
     "origin.import":      { zh: "导入", en: "Imported", ru: "Импорт" },
     "origin.resummarize": { zh: "重新总结", en: "Re-summarized", ru: "Пересводка" },
     "origin.auto":        { zh: "自动总结", en: "Auto", ru: "Авто" },
     "detail.memorizeReason":{ zh: "记忆原因", en: "Why remembered", ru: "Причина запоминания" },
     "detail.previousId":  { zh: "原记忆 ID", en: "Previous ID", ru: "Предыдущий ID" },
-    "detail.botMessage":  { zh: "机器人", en: "Bot", ru: "Бот" },
+    "detail.assistantMessage": { zh: "助手", en: "Assistant", ru: "Ассистент" },
     "detail.qualityLow":  { zh: "摘要质量偏低", en: "Low summary quality", ru: "Низкое качество сводки" },
     "detail.loadFailed":  { zh: "详情加载失败，显示本地缓存", en: "Failed to load details; showing cached data", ru: "Не удалось загрузить детали; показаны кэшированные данные" },
     "detail.updated":     { zh: "更新时间", en: "Updated", ru: "Обновлено" },
@@ -514,7 +462,6 @@
     "batchEdit.typePlaceholder": "例: FACT / EVENT / PREFERENCE",
     "batchEdit.value": "新しい値",
     "batchEdit.valueRequired": "新しい値を入力してください",
-    "bridge.error": "ダッシュボードのブリッジを利用できません。DSH の Memory タブから開き直してください",
     "common.cancel": "キャンセル",
     "common.close": "閉じる",
     "common.confirm": "確認",
@@ -542,7 +489,7 @@
     "delete.selected": "選択を削除 ({0})",
     "delete.selectedTitle": "現在のページで選択した記憶を削除",
     "delete.success": " 記憶 {0} 件を削除しました",
-    "detail.botMessage": "ボット",
+    "detail.assistantMessage": "アシスタント",
     "detail.cancelBtn": "キャンセル",
     "detail.consolidatedFrom": "ソース記憶（{0} 件から統合）",
     "detail.content": "内容",
@@ -567,7 +514,6 @@
     "detail.nodeEntries": "エントリ",
     "detail.nodeMemories": "関連記憶",
     "detail.nodeWeight": "重み",
-    "detail.personaId": "ペルソナ ID",
     "detail.previousId": "元の記憶 ID",
     "detail.qualityLow": "要約品質が低い",
     "detail.reasonPh": "今回の更新理由を記載",
@@ -619,7 +565,6 @@
     "flow.unsavedTitle": "未保存の変更があります",
     "flow.waitForSave": "処理中です。完了してから移動してください。",
     "flow.working": "処理中です。しばらくお待ちください…",
-    "graph.bridgeError": "ダッシュボードのブリッジを利用できません。DSH の Memory タブから開き直してください。",
     "graph.canvasAria": "知識グラフのキャンバス：{0} ノード、{1} 関係",
     "graph.cancelled": "読み込みをキャンセルしました",
     "graph.canvasEmpty": "現在の範囲に表示可能なグラフデータがありません。",
@@ -707,53 +652,9 @@
     "misc.fetchMemoriesFail": "記憶の取得に失敗しました",
     "misc.requestFailed": "リクエストに失敗しました",
     "misc.statsFail": "統計情報の取得に失敗しました",
-    "notReady.message": "プラグインはまだ初期化中です。DSH Memory の設定で Embedding Provider を設定し、初期化の完了をお待ちください。",
-    "nav.menu": "メニュー",
     "nav.graph": "ナレッジグラフ",
     "nav.memory": "記憶管理",
     "nav.prompts": "プロンプト管理",
-    "nav.profile": "ユーザープロファイル",
-    "nav.diagnostics": "診断",
-    "settings.save": "保存",
-    "settings.adapterUnassigned": "未割当",
-    "settings.adapterOwnership": "既存の記憶の所属",
-    "settings.adapterUnknown": "不明なソース範囲",
-    "settings.adapterAssign": "所属を設定",
-    "settings.adapterCount": "{0} 件の記憶",
-    "settings.groupListEmpty": "まだグループが記録されていません。先にグループで数回やり取りしてください",
-    "settings.saved": "保存しました。プラグインを再読み込みしてください",
-    "settings.saveFailed": "設定の保存に失敗しました",
-    "settings.defaultValue": "既定値",
-    "settings.restoreDefault": "既定値に戻す",
-    "settings.reloadRequired": "再読み込みが必要",
-    "settings.dangerTitle": "危険な設定を保存しますか？",
-    "settings.dangerKeepOriginal": "記憶の統合により、統合元の古い記憶が削除され元に戻せません。",
-    "settings.dangerAutoCleanup": "自動クリーンアップにより、古く重要度の低い記憶が完全に削除されます。",
-    "settings.dangerGraphOff": "グラフ記憶を無効にすると、グラフ検索とグラフ表示が使えなくなります。",
-    "settings.saveCancelled": "保存をキャンセルしました",
-    "settings.loading": "設定を読み込み中…",
-    "settings.loadFailed": "設定の読み込みに失敗しました",
-    "settings.empty": "設定できる項目がありません",
-    "settings.invalidValue": "{0} の値が不正です",
-    "settings.searchPlaceholder": "設定を検索…",
-    "settings.expandAll": "すべて展開",
-    "settings.collapseAll": "すべて折りたたむ",
-    "settings.noMatches": "一致する設定がありません",
-    "settings.quickTitle": "よく使う設定",
-    "settings.tabAll": "すべて",
-    "settings.tabQuick": "おすすめ",
-    "settings.tabModified": "変更済みのみ",
-    "settings.matchesCount": "{0} 件の一致",
-    "settings.clearSearch": "クリア",
-    "settings.noModified": "すべての設定は既定値のままです",
-    "settings.modifiedBadge": "変更済み",
-    "settings.catOther": "その他の設定",
-    "settings.advancedTitle": "詳細設定（カテゴリ別・折りたたみ）",
-    "settings.catMemory": "記憶の生成とライフサイクル",
-    "settings.catRecall": "検索とツール",
-    "settings.catGraph": "グラフと原子",
-    "settings.catScope": "アクセスと分離",
-    "settings.catSystem": "システムと保守",
     "nav.recall": "検索テスト",
     "nav.system": "システム概要",
     "origin.agent": "Agent 書き込み",
@@ -885,26 +786,11 @@
   /* ---- Engine ---- */
   let currentLang = "zh";
 
-  function getBridgeLocale(this: any) {
-    try {
-      const bridge: any = window.AstrBotPluginView || window.AstrBotPluginPage;
-      if (bridge) {
-        const ctx = bridge.getContext();
-        if (ctx && ctx.locale) {
-          const lang = String(ctx.locale).split("-")[0];
-          if (SUPPORTED.includes(lang)) return lang;
-        }
-      }
-    } catch (_: any) { /* ignore */ }
-    return null;
-  }
-
   function detectLanguage(this: any) {
     try {
       const params = new URLSearchParams(window.location.search);
       const langParam = params.get("lang");
       if (langParam && SUPPORTED.includes(langParam)) {
-        urlLanguageOverride = true;
         return langParam;
       }
     } catch (_: any) { /* ignore */ }
@@ -914,33 +800,12 @@
       if (stored && SUPPORTED.includes(stored)) return stored;
     } catch (_: any) { /* ignore */ }
 
-    const bridgeLocale = getBridgeLocale();
-    if (bridgeLocale) return bridgeLocale;
-
     try {
       const nav = (navigator.language || "").split("-")[0];
       if (SUPPORTED.includes(nav)) return nav;
     } catch (_: any) { /* ignore */ }
 
     return "zh";
-  }
-
-  function listenBridgeLocale(this: any) {
-    try {
-      const bridge: any = window.AstrBotPluginView || window.AstrBotPluginPage;
-      if (!bridge || typeof bridge.onContext !== "function") return;
-      bridge.onContext(function (ctx: any) {
-        if (!ctx || !ctx.locale) return;
-        const lang = String(ctx.locale).split("-")[0];
-        let hasLocalOverride = false;
-        try {
-          hasLocalOverride = SUPPORTED.includes(localStorage.getItem(LANG_KEY));
-        } catch (_: any) { /* ignore */ }
-        if (!urlLanguageOverride && !hasLocalOverride && SUPPORTED.includes(lang) && lang !== currentLang) {
-          window.setLanguage!(lang, { persist: false, source: "bridge" });
-        }
-      });
-    } catch (_: any) { /* ignore */ }
   }
 
   /**
@@ -1012,6 +877,5 @@
   document.documentElement.setAttribute("lang", languageTag(currentLang));
   document.addEventListener("DOMContentLoaded", () => {
     applyI18n();
-    listenBridgeLocale();
   });
 })();

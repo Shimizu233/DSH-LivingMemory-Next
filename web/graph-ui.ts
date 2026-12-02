@@ -3,7 +3,7 @@
 
   /* ================================================================
      Graph UI — Knowledge Graph Controller
-     Shares page_api data and selection across the two renderers.
+     Shares API data and selection across the two renderers.
      ================================================================ */
 
   const state: any = {
@@ -56,7 +56,6 @@
     var cleanPath = String(path == null ? "" : path)
       .trim()
       .replace(/^\/+/, "")
-      .replace(/^page\//, "")
       .replace(/\/{2,}/g, "/");
     var base = window.__LIVINGMEMORY_API_BASE__;
     if (typeof base === "string" && base.trim()) {
@@ -105,13 +104,6 @@
     }
     if (response && response.ok === false) {
       throw new Error(response.error || response.message || window.t("misc.requestFailed"));
-    }
-    /* 兼容 status 信封：{status:"ok",data} / {status:"error",message} */
-    if (response && response.status === "ok" && Object.prototype.hasOwnProperty.call(response, "data")) {
-      return response.data || {};
-    }
-    if (response && response.status === "error") {
-      throw new Error(response.message || window.t("misc.requestFailed"));
     }
     return response || {};
   }
