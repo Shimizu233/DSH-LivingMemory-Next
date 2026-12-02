@@ -267,6 +267,8 @@ tools/                构建、检查和维护脚本
 test/                 离线测试
 ```
 
+源码目录与安装后的插件目录都提供 `tools/` 维护脚本。例如可在对应插件目录执行 `node tools/doctor.cjs`、`node tools/verify-boot.cjs` 或 `node tools/db-maintenance.cjs --help`；npm/file 包与 Windows 预构建 ZIP 使用同一套工具目录。
+
 `npm run build` 会先清理旧构建目录，再生成 `dist/`。Host、Client 与看板源码均为 TypeScript，构建会执行三份 `tsconfig`、生成真实 Host 声明、打包看板资源，并且只复制明确的运行资产，避免旧模块混入发布包。`npm test` 会在这套干净构建上运行全部 `test/*.test.cjs` 和 smoke 测试。`dist/`、`node_modules/`、本地数据库、日志和密钥文件均不纳入版本控制。
 
 单独重建看板资产并检查首屏 gzip 预算：

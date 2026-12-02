@@ -33,6 +33,7 @@
   },
   "files": [
     "dist/",
+    "tools/",
     "locale/",
     "cordis.patch.yml",
     "icon.svg",

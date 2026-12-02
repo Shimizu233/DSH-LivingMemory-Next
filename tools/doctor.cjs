@@ -97,16 +97,20 @@ async function main() {
     const resolved = hostDeps.resolveFromDsh('@deepseek-ai/schemastery');
     const manifest = packageManifestFor(resolved);
     let hostResolved = null;
+    let hostError = null;
     try {
       const home = require('./dsh-home.cjs').dshHome({ profile: process.env.DSH_PROFILE || 'web' });
       hostResolved = createRequire(path.join(home, 'package.json')).resolve('@deepseek-ai/schemastery');
-    } catch { /* 保留实际解析结果，并明确无法确认宿主锚点 */ }
+    } catch (e) { hostError = e; }
     const hostSingleInstance = hostResolved && path.resolve(hostResolved) === path.resolve(resolved);
     console.log(`schemastery  OK ${manifest?.version || '版本未知'}（${hostSingleInstance ? 'DSH 单实例' : 'profile/项目解析，未能确认宿主单实例'}）`);
     console.log('resolved      ', resolved);
     if (hostResolved && !hostSingleInstance) {
       console.log('DSH resolved  ', hostResolved);
       console.log('PEER WARN     当前解析路径与 DSH 锚点不同，请检查 profile 中的重复副本');
+    }
+    if (!hostResolved) {
+      console.log(`DSH 未定位，已跳过宿主对照：${String(hostError?.message || hostError || '未知原因')}`);
     }
   } catch (e) {
     console.log('schemastery  FAIL', e.message);

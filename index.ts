@@ -107,11 +107,11 @@ const inject: any = [];
 
 /**
  * 激活耗时落盘（诊断用）：宿主日志里看不到 info 级时，这次激活花了多久只能从文件看。
- * 位置：~/.dsh/dsh-livingmemory/activation.log，超过 512KB 轮转一份 .1。
+ * 位置：<dataDir>/activation.log，超过 512KB 轮转一份 .1。
  */
-function appendActivationLog(record: any) {
+function appendActivationLog(dataDir: any, record: any) {
   try {
-    const dir = path.join(os.homedir(), '.dsh', 'dsh-livingmemory');
+    const dir = path.resolve(String(dataDir || path.join(os.homedir(), '.dsh', 'dsh-livingmemory')));
     const file = path.join(dir, 'activation.log');
     fs.mkdirSync(dir, { recursive: true });
     try { if (fs.statSync(file).size > 512 * 1024) fs.renameSync(file, file + '.1'); } catch { /* 首次或轮转失败 */ }
@@ -119,10 +119,10 @@ function appendActivationLog(record: any) {
   } catch { /* 诊断日志失败绝不影响激活 */ }
 }
 
-/** 工具注册诊断日志：~/.dsh/dsh-livingmemory/tools.log（agent 作用域工具是否重复/缺失）。 */
-function appendToolsLog(record: any) {
+/** 工具注册诊断日志：<dataDir>/tools.log（agent 作用域工具是否重复/缺失）。 */
+function appendToolsLog(dataDir: any, record: any) {
   try {
-    const dir = path.join(os.homedir(), '.dsh', 'dsh-livingmemory');
+    const dir = path.resolve(String(dataDir || path.join(os.homedir(), '.dsh', 'dsh-livingmemory')));
     const file = path.join(dir, 'tools.log');
     fs.mkdirSync(dir, { recursive: true });
     try { if (fs.statSync(file).size > 256 * 1024) fs.renameSync(file, file + '.1'); } catch { /* 首次 */ }
@@ -130,10 +130,10 @@ function appendToolsLog(record: any) {
   } catch { /* 诊断不影响主流程 */ }
 }
 
-/** 抽取链路诊断日志：~/.dsh/dsh-livingmemory/extract.log（512KB 轮转）。 */
-function appendExtractLog(record: any) {
+/** 抽取链路诊断日志：<dataDir>/extract.log（512KB 轮转）。 */
+function appendExtractLog(dataDir: any, record: any) {
   try {
-    const dir = path.join(os.homedir(), '.dsh', 'dsh-livingmemory');
+    const dir = path.resolve(String(dataDir || path.join(os.homedir(), '.dsh', 'dsh-livingmemory')));
     const file = path.join(dir, 'extract.log');
     fs.mkdirSync(dir, { recursive: true });
     try { if (fs.statSync(file).size > 512 * 1024) fs.renameSync(file, file + '.1'); } catch { /* 首次 */ }
@@ -292,7 +292,7 @@ function apply(ctx: any, rawConfig: any = {}) {
       reason = `${reason}+log-error`;
     }
 
-    try { appendExtractLog({ ev: 'llm-route-miss', sid: key, reason }); } catch { /* 诊断不影响主流程 */ }
+    try { appendExtractLog(cfg.dataDir, { ev: 'llm-route-miss', sid: key, reason }); } catch { /* 诊断不影响主流程 */ }
     return null;
   }
 
@@ -332,12 +332,12 @@ function apply(ctx: any, rawConfig: any = {}) {
     if (extractor || extractorTried) return extractor;
     extractorTried = true;
     if (!cfg.capture) {
-      appendExtractLog({ ev: 'extractor-unavailable', reason: 'capture=false' });
+      appendExtractLog(cfg.dataDir, { ev: 'extractor-unavailable', reason: 'capture=false' });
       return null;
     }
     const extractMod = mod('extract');
     if (!modOk(extractMod) || typeof extractMod.MemoryExtractor !== 'function') {
-      appendExtractLog({ ev: 'extractor-unavailable', reason: 'module-load-failed', error: String(extractMod && extractMod.__error && extractMod.__error.message || '') });
+      appendExtractLog(cfg.dataDir, { ev: 'extractor-unavailable', reason: 'module-load-failed', error: String(extractMod && extractMod.__error && extractMod.__error.message || '') });
       return null;
     }
     try {
@@ -350,7 +350,7 @@ function apply(ctx: any, rawConfig: any = {}) {
         credentials: { resolve: async (ref: any) => (credentialsSvc ? credentialsSvc.resolve(ref) : undefined) },
         llmService: () => llmSvc,
         routeResolver: (sid: any) => resolveSessionRoute(sid),
-        diag: (info: any) => appendExtractLog(info),
+        diag: (info: any) => appendExtractLog(cfg.dataDir, info),
       });
     } catch (e: any) {
       log.warn(`[livingmemory] 抽取器初始化失败: ${e?.message || e}`);
@@ -626,7 +626,7 @@ function apply(ctx: any, rawConfig: any = {}) {
         if (typeof previousDispose === 'function') {
           try { previousDispose(); } catch { /* ignore */ }
           agentToolDisposers.delete(agent);
-          appendToolsLog({ ev: 'agent-recreated', sid: splitSession(agent?.session) ?? null });
+          appendToolsLog(cfg.dataDir, { ev: 'agent-recreated', sid: splitSession(agent?.session) ?? null });
         }
         const disposers: any = [];
         const registered: any = [];
@@ -638,13 +638,13 @@ function apply(ctx: any, rawConfig: any = {}) {
             registered.push(def.name);
           } catch (e: any) {
             log.warn(`[livingmemory] 注册工具 ${def.name} 失败: ${e?.message || e}`);
-            appendToolsLog({ ev: 'register-error', name: def.name, error: String(e?.message || e) });
+            appendToolsLog(cfg.dataDir, { ev: 'register-error', name: def.name, error: String(e?.message || e) });
           }
         }
         try {
           const schemas = typeof actx.tools.schemas === 'function' ? actx.tools.schemas(agent) : [];
           const names = Array.isArray(schemas) ? schemas.map((x: any) => x && x.name) : [];
-          appendToolsLog({ ev: 'agent-created', sid: splitSession(agent?.session) ?? null, registered, total: names.length, dupMemory: names.filter((n: any) => n === 'memory').length, dupWrite: names.filter((n: any) => n === 'memory_write').length });
+          appendToolsLog(cfg.dataDir, { ev: 'agent-created', sid: splitSession(agent?.session) ?? null, registered, total: names.length, dupMemory: names.filter((n: any) => n === 'memory').length, dupWrite: names.filter((n: any) => n === 'memory_write').length });
         } catch { /* 诊断失败忽略 */ }
         if (!disposers.length) return;
         const disposeAll = actx.effect(() => () => {
@@ -749,19 +749,19 @@ function apply(ctx: any, rawConfig: any = {}) {
         const queued = extractWaiting.find((item: any) => item.sid === sid);
         if (queued) { queued.force = queued.force || force; queued.reason = reason; }
         else extractWaiting.push({ sid, force, reason });
-        appendExtractLog({ ev: 'extract-queued', sid, reason, active: extractRunning.size, waiting: extractWaiting.length });
+        appendExtractLog(cfg.dataDir, { ev: 'extract-queued', sid, reason, active: extractRunning.size, waiting: extractWaiting.length });
         return;
       }
       extractRunning.add(sid);
       const startedAt = Date.now();
       const watchdogMs = Math.max(5000, Number(cfg.extractWatchdogMs) || 180000);
-      appendExtractLog({ ev: 'extract-start', sid, reason, force });
+      appendExtractLog(cfg.dataDir, { ev: 'extract-start', sid, reason, force });
       let settled = false;
       const finish = (record: any) => {
         if (settled) return;
         settled = true;
         extractRunning.delete(sid);
-        appendExtractLog({ ...record, sid, reason, ms: Date.now() - startedAt });
+        appendExtractLog(cfg.dataDir, { ...record, sid, reason, ms: Date.now() - startedAt });
         const queued = extractWaiting.shift();
         if (queued) setTimeout(() => { kickExtract(queued.sid, { force: queued.force, reason: queued.reason }); }, 0);
       };
@@ -897,7 +897,7 @@ function apply(ctx: any, rawConfig: any = {}) {
         if (typeof dispose === 'function') c.effect(() => dispose);
         dashboardMounted = true;
         log.info(`[livingmemory] 看板已挂载 ${cfg.dashboardBasePath}/`);
-        appendActivationLog({
+        appendActivationLog(cfg.dataDir, {
           event: 'dashboard-mounted', pid: process.pid, applyMs: Date.now() - tApply,
           openMs, lateMods: Object.keys(lateMods), role: cfg.role,
           dashboardConfig: cfg.dashboard, dashboardMounted,
@@ -916,26 +916,26 @@ function apply(ctx: any, rawConfig: any = {}) {
     const timer = setTimeout(() => {
       try {
         if (typeof kickExtract !== 'function') {
-          appendExtractLog({ ev: 'catchup-skip', reason: 'kickExtract-missing' });
+          appendExtractLog(cfg.dataDir, { ev: 'catchup-skip', reason: 'kickExtract-missing' });
           return;
         }
         const minPending = Math.max(1, Number(cfg.extractTriggerTurns) || 6);
         const rows = db.prepare(`SELECT session_id, COUNT(*) c FROM messages
                                  WHERE extracted = 0 GROUP BY session_id
                                  HAVING c >= ? ORDER BY c DESC LIMIT 20`).all(minPending);
-        appendExtractLog({ ev: 'catchup-scan', candidates: rows.length, minPending });
+        appendExtractLog(cfg.dataDir, { ev: 'catchup-scan', candidates: rows.length, minPending });
         if (!rows.length) return;
         log.info(`[livingmemory] 启动补跑：${rows.length} 个会话有积压消息`);
         let i = 0;
         const next = () => {
           if (i >= rows.length) return;
           const sid = rows[i++].session_id;
-          try { kickExtract(sid, { force: true, reason: 'catch-up' }); } catch (e: any) { appendExtractLog({ ev: 'catchup-error', sid, error: String(e && e.message || e) }); }
+          try { kickExtract(sid, { force: true, reason: 'catch-up' }); } catch (e: any) { appendExtractLog(cfg.dataDir, { ev: 'catchup-error', sid, error: String(e && e.message || e) }); }
           setTimeout(next, 1500);
         };
         next();
       } catch (e: any) {
-        appendExtractLog({ ev: 'catchup-failed', error: String(e && e.message || e) });
+        appendExtractLog(cfg.dataDir, { ev: 'catchup-failed', error: String(e && e.message || e) });
       }
     }, delay);
     if (typeof timer.unref === 'function') timer.unref();
@@ -944,7 +944,7 @@ function apply(ctx: any, rawConfig: any = {}) {
 
   const applyMs = Date.now() - tApply;
   log.info(`[livingmemory] 激活完成 apply=${applyMs}ms openDb=${openMs}ms 惰性模块=${Object.keys(lateMods).length}（工具在 agent/created 按 agent 注册）`);
-  appendActivationLog({
+  appendActivationLog(cfg.dataDir, {
     pid: process.pid, applyMs, openMs, lateMods: Object.keys(lateMods), role: cfg.role,
     dashboardConfig: cfg.dashboard, dashboardMounted, basePath: cfg.dashboardBasePath,
   });

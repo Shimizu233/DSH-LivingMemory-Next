@@ -35,13 +35,54 @@ function ancestorDirs(anchor) {
   return dirs;
 }
 
+/** 从 PATH 中的 dsh symlink 或 npm shim 反推真实 bin.js。 */
+function homeFromExecutable(anchor) {
+  try {
+    if (!fs.statSync(anchor).isFile()) return null;
+  } catch { return null; }
+  const anchors = [anchor];
+  try { anchors.unshift(fs.realpathSync(anchor)); } catch { /* 保留原路径 */ }
+  for (const item of anchors) {
+    for (const dir of ancestorDirs(item)) {
+      const home = packageDir(dir);
+      if (home) return home;
+    }
+  }
+  let text = '';
+  try {
+    if (fs.statSync(anchor).size <= 128 * 1024) text = fs.readFileSync(anchor, 'utf8');
+  } catch { return null; }
+  const match = text.match(/(?:[A-Za-z]:[\\/]|\/|%~dp0|\$(?:basedir|DIR))?[^\s"'`]*@deepseek-ai[\\/]dsh[\\/]lib[\\/]bin\.js/i);
+  if (!match) return null;
+  let target = match[0].replace(/^\$basedir/i, path.dirname(anchor)).replace(/^\$DIR/i, path.dirname(anchor));
+  if (target.startsWith('%~dp0')) target = path.join(path.dirname(anchor), target.slice(5));
+  if (!path.isAbsolute(target)) target = path.resolve(path.dirname(anchor), target);
+  for (const dir of ancestorDirs(target)) {
+    const home = packageDir(dir);
+    if (home) return home;
+  }
+  return null;
+}
+
+function homeFromPath(pathValue = process.env.PATH) {
+  const names = process.platform === 'win32' ? ['dsh.cmd', 'dsh.exe', 'dsh.ps1', 'dsh'] : ['dsh'];
+  for (const directory of String(pathValue || '').split(path.delimiter)) {
+    if (!directory) continue;
+    for (const name of names) {
+      const home = homeFromExecutable(path.join(directory, name));
+      if (home) return home;
+    }
+  }
+  return null;
+}
+
 /**
  * 返回 @deepseek-ai/dsh 的包目录；DSH_INSTALL_DIR 接受安装根或包目录。
  * options.profile / profileDir 用于独立运行 verify-boot 时从所选 profile 推断宿主。
  */
 function dshHome(options = {}) {
-  const profileDir = options.profileDir || process.env.DSH_PROFILE_DIR
-    || (options.profile ? path.join(os.homedir(), '.dsh', 'profiles', options.profile) : null);
+  const profileDir = options.profileDir !== undefined ? options.profileDir : (process.env.DSH_PROFILE_DIR
+    || (options.profile ? path.join(os.homedir(), '.dsh', 'profiles', options.profile) : null));
   if (process.env.DSH_INSTALL_DIR) {
     const resolved = packageDir(process.env.DSH_INSTALL_DIR);
     if (resolved) return resolved;
@@ -63,9 +104,12 @@ function dshHome(options = {}) {
     if (resolved) return resolved;
   }
 
+  const fromPath = homeFromPath(options.pathValue);
+  if (fromPath) return fromPath;
+
   for (const candidate of [
-    path.join(path.dirname(process.execPath), 'node_modules', '@deepseek-ai', 'dsh'),
-    path.join(process.cwd(), 'node_modules', '@deepseek-ai', 'dsh'),
+    path.join(path.dirname(options.execPath || process.execPath), 'node_modules', '@deepseek-ai', 'dsh'),
+    path.join(options.cwd || process.cwd(), 'node_modules', '@deepseek-ai', 'dsh'),
   ]) {
     const resolved = packageDir(candidate);
     if (resolved) return resolved;
@@ -90,4 +134,4 @@ async function dshImport(specifier) {
   return import(pathToFileURL(requireFromDsh.resolve(specifier)).href);
 }
 
-module.exports = { dshHome, dshRequire, dshImport, packageDir, ancestorDirs };
+module.exports = { dshHome, dshRequire, dshImport, packageDir, ancestorDirs, homeFromExecutable, homeFromPath };

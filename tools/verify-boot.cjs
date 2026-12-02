@@ -35,18 +35,15 @@ const TIMEOUT_MS = Number(arg('timeout', '45000'));
 process.exitCode = 0; // 显式初始化（undefined !== 0 会让收尾判定永远失败）
 
 const repoRoot = path.join(__dirname, '..');
-const dbPath = path.join(os.homedir(), '.dsh', 'dsh-livingmemory', 'memory.sqlite3');
+const dataDir = path.resolve(process.env.LM_DATA_DIR || path.join(os.homedir(), '.dsh', 'dsh-livingmemory'));
+const dbPath = path.join(dataDir, 'memory.sqlite3');
 
 function log(msg) { console.log(`[verify] ${msg}`); }
 function fail(msg) { console.error(`[verify] ❌ ${msg}`); process.exitCode = 1; }
 
-function dshBin(profile) {
-  try {
-    const candidate = path.join(dshHome({ profile }), 'lib', 'bin.js');
-    return fs.existsSync(candidate) ? candidate : null;
-  } catch {
-    return null;
-  }
+function dshBin(profile, options = {}) {
+  const candidate = path.join(dshHome({ profile, ...options }), 'lib', 'bin.js');
+  return fs.existsSync(candidate) ? candidate : null;
 }
 
 function portFree(port) {
@@ -60,7 +57,7 @@ function portFree(port) {
 
 /** 读 activation.log 的行（文件不存在返回空数组）。 */
 function readActivationLog() {
-  const p = path.join(os.homedir(), '.dsh', 'dsh-livingmemory', 'activation.log');
+  const p = path.join(dataDir, 'activation.log');
   try {
     return fs.readFileSync(p, 'utf8').split('\n').filter(Boolean);
   } catch {
@@ -126,7 +123,9 @@ async function main() {
   }
   log(`端口 ${PORT} 空闲`);
 
-  const bin = dshBin(PROFILE);
+  let bin = null;
+  try { bin = dshBin(PROFILE); }
+  catch (e) { fail(e.message); return; }
   if (!bin) { fail('找不到 dsh 的 bin.js'); return; }
 
   // 3) 记录 DB 时间戳

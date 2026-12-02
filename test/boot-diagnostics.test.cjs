@@ -38,6 +38,55 @@ test('Cordis 与 schemastery 均为 DSH peer，发布包不重复携带', () => 
   assert.ok(pkg.peerDependencies['@deepseek-ai/schemastery']);
   assert.ok(pkg.peerDependencies['@deepseek-ai/cordis']);
   assert.ok(pkg.dependencies['@node-rs/jieba']);
+  assert.ok(pkg.files.includes('tools/'), 'npm/file 安装也必须包含维护工具');
+});
+
+test('verify-boot 可从 PATH 中的 dsh shim 反推真实安装根', () => {
+  const { dshHome } = require('../tools/dsh-home.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-dsh-shim-'));
+  const home = path.join(root, 'node_modules', '@deepseek-ai', 'dsh');
+  const binDir = path.join(root, 'bin');
+  const original = process.env.DSH_INSTALL_DIR;
+  try {
+    delete process.env.DSH_INSTALL_DIR;
+    fs.mkdirSync(path.join(home, 'lib'), { recursive: true });
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(path.join(home, 'package.json'), '{"name":"@deepseek-ai/dsh"}\n');
+    const bin = path.join(home, 'lib', 'bin.js');
+    fs.writeFileSync(bin, '// fixture\n');
+    fs.writeFileSync(path.join(binDir, 'dsh'), `"${bin}"\n`);
+    assert.equal(dshHome({
+      argv1: null, profileDir: null, pathValue: binDir,
+      execPath: path.join(root, 'node', 'node'), cwd: path.join(root, 'empty'),
+    }), home);
+  } finally {
+    if (original === undefined) delete process.env.DSH_INSTALL_DIR;
+    else process.env.DSH_INSTALL_DIR = original;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('verify-boot 不再吞掉 DSH_HOME 的可操作错误', () => {
+  const { dshBin } = require('../tools/verify-boot.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-dsh-missing-'));
+  const original = process.env.DSH_INSTALL_DIR;
+  try {
+    delete process.env.DSH_INSTALL_DIR;
+    assert.throws(() => dshBin(undefined, {
+      argv1: null, profileDir: null, pathValue: '',
+      execPath: path.join(root, 'node', 'node'), cwd: root,
+    }), /DSH_INSTALL_DIR/);
+  } finally {
+    if (original === undefined) delete process.env.DSH_INSTALL_DIR;
+    else process.env.DSH_INSTALL_DIR = original;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('doctor 在宿主定位失败时明确报告跳过对照', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'tools', 'doctor.cjs'), 'utf8');
+  assert.match(source, /DSH 未定位，已跳过宿主对照/);
+  assert.match(source, /hostError/);
 });
 
 test('DSH_INSTALL_DIR 同时接受安装根与包目录', () => {

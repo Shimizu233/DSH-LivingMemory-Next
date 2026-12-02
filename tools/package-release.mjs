@@ -55,6 +55,7 @@ function verifyPackage(directory) {
   for (const relative of [
     'dist/index.js', 'dist/client.js', 'dist/web/index.html', 'cordis.patch.yml',
     'locale/zh.json', 'locale/en.json', 'icon.svg', 'LICENSE', 'NOTICE', 'README.md',
+    'tools/doctor.cjs', 'tools/verify-boot.cjs', 'tools/dsh-home.cjs', 'tools/db-maintenance.cjs',
     'node_modules/@node-rs/jieba/package.json',
   ]) {
     if (!fs.existsSync(path.join(directory, relative))) throw new Error(`Release is missing ${relative}`);
@@ -69,7 +70,7 @@ function verifyPackage(directory) {
       throw new Error(`${hostPackage} must be provided by DSH, not bundled`);
     }
   }
-  for (const relative of ['src', 'test', 'tools', 'web', 'node_modules/typescript']) {
+  for (const relative of ['src', 'test', 'web', 'node_modules/typescript']) {
     if (fs.existsSync(path.join(directory, relative))) throw new Error(`Unexpected source or development path in release: ${relative}`);
   }
   const probe = [
@@ -88,7 +89,7 @@ try {
   fs.mkdirSync(stageDir, { recursive: true });
   for (const relative of [
     'dist', 'locale', 'cordis.patch.yml', 'icon.svg', 'LICENSE', 'NOTICE',
-    'README.md', 'package.json', 'package-lock.json',
+    'README.md', 'package.json', 'package-lock.json', 'tools',
   ]) {
     fs.cpSync(path.join(root, relative), path.join(stageDir, relative), { recursive: true });
   }

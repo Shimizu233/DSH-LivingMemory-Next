@@ -155,3 +155,32 @@ test('宿主明确返回普通 4xx 时不切换到直连', async () => {
   assert.equal(hostCalls, 1);
   assert.equal(directCalls, 0);
 });
+
+test('宿主已实际发起请求且直连为同一路由时不重复回退', async () => {
+  let hostCalls = 0;
+  let directCalls = 0;
+  const service = {
+    async prepareCall() {
+      hostCalls += 1;
+      return {
+        config: {},
+        async *stream() { throw new Error('Request timed out.'); },
+      };
+    },
+  };
+  await assert.rejects(() => callLlmJson({
+    llm: {
+      resolveKey: async () => 'test-key',
+      chatJson: async () => { directCalls += 1; return { value: {} }; },
+    },
+    llmService: service,
+    cfg: {
+      llmRoute: 'fixed', llmProvider: 'same-provider', llmModel: 'same-model',
+      llmBaseUrl: 'https://same.example/v1',
+    },
+    system: 'Return JSON.', user: '{}',
+    logger: { warn() {}, debug() {}, info() {}, error() {} },
+  }), /timed out/);
+  assert.equal(hostCalls, 1);
+  assert.equal(directCalls, 0);
+});

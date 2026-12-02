@@ -76,6 +76,10 @@ async function acheck(name, fn) {
     assert.strictEqual(reg.tools.length, 0);
   });
 
+  check('运行日志跟随自定义 dataDir', () => {
+    assert.ok(fs.existsSync(path.join(tmpDir, 'activation.log')), 'activation.log 应写进本次实例 dataDir');
+  });
+
   const { agentReg } = createAgent('sess-int-1');
 
   check('agent/created 后注册 memory / memory_write 工具', () => {

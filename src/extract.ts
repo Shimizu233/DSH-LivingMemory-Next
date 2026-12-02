@@ -950,9 +950,17 @@ async function callLlmJson({
       // 端点与凭据由 DSH provider 管理；旧版直连配置只在宿主调用不可用时回退。
       if (llmService && serviceRoute?.provider && serviceRoute?.model) {
         let text: any;
+        let hostPrepared = false;
+        const trackedService = {
+          prepareCall: async (...args: any[]) => {
+            const call = await llmService.prepareCall(...args);
+            hostPrepared = true;
+            return call;
+          },
+        };
         try {
           text = await callViaLlmService({
-            llmService,
+            llmService: trackedService,
             route: serviceRoute,
             system,
             user,
@@ -969,6 +977,11 @@ async function callLlmJson({
           const code = String(e?.code || '').toLowerCase();
           const badRequest = Number.isFinite(status) && status >= 400 && status < 500 && status !== 408 && status !== 429;
           if (badRequest || ['bad_json', 'no_json', 'bad_shape', 'invalid_request', 'authentication', 'permission_denied'].includes(code)) throw e;
+          const sameRoute = fixedRoute.provider === serviceRoute.provider && fixedRoute.model === serviceRoute.model;
+          if (hostPrepared && sameRoute && llmEndpointList(cfg).length === 1) {
+            log.warn(`[extract] DSH 路由 ${serviceRoute.provider}/${serviceRoute.model} 与兼容直连相同，不再重复回退：${String(e?.message || e)}`);
+            throw e;
+          }
           const routeLabel = `${serviceRoute.provider}/${serviceRoute.model}`;
           log.warn(`[extract] DSH 模型路由 ${routeLabel} 调用失败，回退到兼容直连：${String(e?.message || e)}`);
           if (typeof onFallback === 'function') {
