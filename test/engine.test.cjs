@@ -22,6 +22,7 @@ const dbm = require('../dist/src/db');
 const llm = require('../dist/src/llm');
 const { tokenizeForIndex, tokenizeQuery, toFtsQuery } = require('../dist/src/jieba');
 const graph = require('../dist/src/graph');
+const atom = require('../dist/src/atom');
 const recall = require('../dist/src/recall');
 const decay = require('../dist/src/decay');
 const consolidateModule = require('../dist/src/consolidate');
@@ -162,8 +163,26 @@ test('recordAccess：累加 access_count 并刷新 last_accessed_at', () => {
   const afterRow = dbm.getMemory(db, id);
   assert.equal(afterRow.access_count, 1);
   assert.ok(afterRow.last_accessed_at >= before.last_accessed_at);
+  assert.equal(afterRow.updated_at, before.updated_at, '读取不得伪装成内容更新');
   assert.equal(recall.recordAccess(db, []), 0);
   close();
+});
+
+test('检索排序权重不受访问时间影响，生命周期权重仍保留访问语义', () => {
+  const now = dbm.nowSec();
+  const row = {
+    atom_type: 'factual', decay_type: 'exponential', base_ttl_days: 30,
+    importance: 0.8, confidence: 0.9, created_at: now - 20 * 86400,
+    updated_at: now - 10 * 86400, last_accessed_at: now - 10 * 86400,
+    reinforced_count: 0,
+  };
+  assert.equal(
+    atom.rankingWeightOf({ ...row, last_accessed_at: now }, now),
+    atom.rankingWeightOf(row, now),
+    '刚被读取不应抬高检索排序分',
+  );
+  assert.ok(atom.weightOf({ ...row, last_accessed_at: now }, now) > atom.weightOf(row, now),
+    '生命周期的活跃保留语义不变');
 });
 
 // ── 3. RRF ──────────────────────────────────────────────
@@ -784,11 +803,11 @@ test('extract：extractText 手动记忆落库（不涉及消息游标）', asyn
 
 // ── 8. rerank 精排通道 ──────────────────────────────────
 
-/** 造 3 条同一会话的记忆，返回 id（供 rerank 用例复用）。 */
+/** 造 3 条同一查询的相关记忆，返回 id（供 rerank 用例复用）。 */
 function seedRecallSet(db, sessionId) {
   const a = addMemory(db, '张三约我周六去滑雪场团建', { importance: 0.8, sessionId });
   const b = addMemory(db, '滑雪场的初级道教练很靠谱', { importance: 0.6, sessionId });
-  const c = addMemory(db, '我最近在学吉他', { importance: 0.4, sessionId });
+  const c = addMemory(db, '滑雪场附近的装备店可以租雪板', { importance: 0.4, sessionId });
   return { a, b, c };
 }
 

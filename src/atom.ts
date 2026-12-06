@@ -94,6 +94,15 @@ function weightOf(row: any, nowSec: any) {
 }
 
 /**
+ * 检索排序专用内容权重：以内容更新时间计算衰减，不让“刚被读取”抬高分值。
+ * 生命周期巡检仍用 weightOf 的 last_accessed_at 保留活跃记忆，两者互不混用。
+ */
+function rankingWeightOf(row: any, nowSec: any) {
+  const contentAnchor = Number(row?.updated_at || row?.created_at || nowSec);
+  return weightOf({ ...row, created_at: contentAnchor, last_accessed_at: null }, nowSec);
+}
+
+/**
  * 依据权重决定下一状态（同 upstream atom_lifecycle_manager 的阈值语义）。
  * @param {number} weight
  * @param {string} currentStatus
@@ -122,6 +131,7 @@ module.exports = {
   ttlConfigFor,
   computeDecayScore,
   weightOf,
+  rankingWeightOf,
   statusForWeight,
   clamp,
 };

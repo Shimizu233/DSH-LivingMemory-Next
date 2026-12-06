@@ -193,9 +193,13 @@ LivingMemory 是一个本地长期记忆插件。它从对话中提炼记忆，�
 | `get` | 按 id 读取一条记忆 |
 | `forget` | 将一条记忆标记为已遗忘 |
 
+`search` 使用独立的诊断输出，不套用自动注入的 `<RAG-Faiss-Memory>` 包装。结果包含查询词、返回条数、耗时，以及每条记忆的分数和 FTS／向量／图谱／衰减／精排信号；结构化 `items` 同时保留 `signals`、`ranks` 与 `rrf`。
+
 ### `memory_write`
 
 写入一条事实、偏好、关系、计划或经历。正文应自包含主语、时间和关键上下文；不要写入密码、访问令牌或其他密钥明文。
+
+工具的业务拒绝会同时提供稳定 `errorCode`、`error.code` 和带错误码的可见文本。例如 `SESSION_DISABLED` 表示当前会话完全禁用，`READONLY_MODE` 表示仅注入模式禁止写入，`MEMORY_NOT_FOUND` 表示目标记忆不存在。
 
 ## 看板
 

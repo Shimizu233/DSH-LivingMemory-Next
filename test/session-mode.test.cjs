@@ -92,12 +92,26 @@ test('Host 三态隔离工具、提示词、召回和采集，不影响另一会
     const writeA = a.agentReg.tools.find(item => item.name === 'memory_write');
     const readA = a.agentReg.tools.find(item => item.name === 'memory');
     const writeB = b.agentReg.tools.find(item => item.name === 'memory_write');
+    const readB = b.agentReg.tools.find(item => item.name === 'memory');
 
     await command.handler({ agent: a.agent, rawInput: 'inject' });
     assert.equal((await writeA.execute({ content: '仅注入时不应写入' }, {})).ok, false);
+    assert.equal((await writeA.execute({ content: '仅注入时不应写入' }, {})).errorCode, 'READONLY_MODE');
     assert.equal((await readA.execute({ action: 'stats' }, {})).ok, true);
     assert.equal((await readA.execute({ action: 'forget', id: 1 }, {})).ok, false);
     assert.equal((await writeB.execute({ content: '另一会话仍可正常写入', type: 'factual' }, {})).ok, true);
+    const explicit = await readB.execute({ action: 'search', query: '另一会话' }, {});
+    assert.equal(explicit.ok, true);
+    assert.doesNotMatch(explicit.text, /<RAG-Faiss-Memory>/);
+    assert.match(explicit.text, /action=search/);
+    assert.match(explicit.text, /score=/);
+    assert.equal(typeof explicit.items[0].signals, 'object');
+    const repeated = await readB.execute({ action: 'search', query: '另一会话' }, {});
+    assert.deepEqual(repeated.items.map(item => item.id), explicit.items.map(item => item.id),
+      '显式重复查询不得因上一次读取而改变顺序');
+    const id = explicit.items[0].id;
+    const rowLine = text => text.split('\n').find(line => line.includes(`#${id}]`));
+    assert.equal(rowLine(repeated.text), rowLine(explicit.text), '读取后内容时间标签必须保持不变');
     assert.match(reg.sections[0].text({ session: a.agent.session }), /仅注入/);
     assert.deepEqual(a.agentReg.restrictions.at(-1)?.deny, ['memory_write']);
 
@@ -108,6 +122,7 @@ test('Host 三态隔离工具、提示词、召回和采集，不影响另一会
     };
     await command.handler({ agent: a.agent, rawInput: 'off' });
     assert.equal((await readA.execute({ action: 'stats' }, {})).ok, false);
+    assert.equal((await readA.execute({ action: 'stats' }, {})).errorCode, 'SESSION_DISABLED');
     assert.equal(reg.sections[0].text({ session: a.agent.session }), '');
     assert.strictEqual(await preStep({ agent: a.agent }, async () => baseDecision), baseDecision);
     assert.deepEqual(a.agentReg.restrictions.at(-1)?.deny, ['memory', 'memory_write']);

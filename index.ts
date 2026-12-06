@@ -36,6 +36,7 @@ const {
 const { toFtsQuery, tokenizeQuery, tokenizeForIndex } = require('./src/jieba');
 const atom = require('./src/atom');
 const sessionModes = require('./src/session-mode');
+const { formatMemorySearchResults, memoryFailure } = require('./src/memory-tool');
 
 const name = 'dsh-livingmemory-next';
 
@@ -658,6 +659,15 @@ function apply(ctx: any, rawConfig: any = {}) {
               text: { type: 'string' },
               items: { type: 'array' },
               stats: { type: 'object' },
+              query: { type: 'string' },
+              count: { type: 'number' },
+              elapsedMs: { type: 'number' },
+              diagnostics: { type: 'object' },
+              errorCode: { type: 'string' },
+              error: {
+                type: 'object',
+                properties: { code: { type: 'string' }, message: { type: 'string' } },
+              },
             },
             required: ['ok', 'action'],
           },
@@ -667,22 +677,34 @@ function apply(ctx: any, rawConfig: any = {}) {
         execute: async (args: any) => toolSafeValue(await (async () => {
           const action = String(args?.action || 'search');
           const mode = sessionModeFor(agent?.session);
-          if (mode === 'disabled') return { ok: false, action, text: '当前会话已完全禁用记忆功能' };
+          if (mode === 'disabled') return memoryFailure(action, 'SESSION_DISABLED', '当前会话已完全禁用记忆功能');
           if (action === 'forget' && mode !== 'enabled') {
-            return { ok: false, action, text: '当前会话为仅注入模式，不能修改记忆' };
+            return memoryFailure(action, 'READONLY_MODE', '当前会话为仅注入模式，不能修改记忆');
           }
           const limit = Math.min(50, Math.max(1, Number(args?.limit ?? refreshConfig().recallTopK) || 10));
           if (action === 'search') {
             const q = String(args?.query || '').trim();
-            if (!q) return { ok: false, action, text: 'query 不能为空' };
-            const { hits } = await searchMemory(q, null, limit);
+            if (!q) return memoryFailure(action, 'INVALID_QUERY', 'query 不能为空');
+            const result = await searchMemory(q, null, limit);
+            const hits = result.hits || [];
             const recallForAccess = mod('recall');
             if (mode === 'enabled' && modOk(recallForAccess) && typeof recallForAccess.recordAccess === 'function') {
               try { recallForAccess.recordAccess(db, hits.map((h: any) => h.id)); } catch { /* 强化失败不影响显式检索 */ }
             }
-            const block = formatRecallBlock(hits, { tokenBudget: 2000 });
-            const items = hits.map((h: any) => ({ id: h.id, score: Number(h.score?.toFixed?.(4) ?? h.score), content: h.memory?.content, type: h.memory?.atom_type }));
-            return { ok: true, action, text: block.text || '（没有命中）', items };
+            const items = hits.map((h: any) => ({
+              id: h.id,
+              score: Number(h.score?.toFixed?.(4) ?? h.score),
+              content: h.memory?.content,
+              type: h.memory?.atom_type,
+              signals: h.signals || {},
+              ranks: h.ranks || {},
+              rrf: h.rrf,
+            }));
+            return {
+              ok: true, action, query: q, count: items.length,
+              elapsedMs: Number(result.elapsedMs || 0), diagnostics: result.diagnostics || {},
+              text: formatMemorySearchResults({ query: q, hits, elapsedMs: result.elapsedMs }), items,
+            };
           }
           if (action === 'timeline') {
             const rows = dbmod.listMemories(db, { status: args?.status || undefined, limit });
@@ -698,7 +720,7 @@ function apply(ctx: any, rawConfig: any = {}) {
           if (action === 'get') {
             const id = Number(args?.id);
             const m = dbmod.getMemory(db, id);
-            if (!m) return { ok: false, action, text: `没有 id=${id} 的记忆` };
+            if (!m) return memoryFailure(action, 'MEMORY_NOT_FOUND', `没有 id=${id} 的记忆`);
             // vector 是 1024 维 float32 的 Uint8Array：原样返回会被 DSH 的无损 JSON 校验拒掉，
             // 这里换成摘要（字节数/维度），完整向量不对外暴露。
             const { vector, ...rest } = m;
@@ -708,11 +730,11 @@ function apply(ctx: any, rawConfig: any = {}) {
           if (action === 'forget') {
             const id = Number(args?.id);
             const m = dbmod.getMemory(db, id);
-            if (!m) return { ok: false, action, text: `没有 id=${id} 的记忆` };
+            if (!m) return memoryFailure(action, 'MEMORY_NOT_FOUND', `没有 id=${id} 的记忆`);
             dbmod.updateMemory(db, id, { status: 'forgotten' });
             return { ok: true, action, text: `已遗忘 #${id}` };
           }
-          return { ok: false, action, text: `未知 action: ${action}` };
+          return memoryFailure(action, 'UNKNOWN_ACTION', `未知 action: ${action}`);
         })()),
       },
       {
@@ -734,17 +756,26 @@ function apply(ctx: any, rawConfig: any = {}) {
         output: {
           schema: {
             type: 'object',
-            properties: { ok: { type: 'boolean' }, id: { type: 'number' }, text: { type: 'string' } },
+            properties: {
+              ok: { type: 'boolean' }, id: { type: 'number' }, text: { type: 'string' },
+              action: { type: 'string' }, errorCode: { type: 'string' },
+              error: {
+                type: 'object',
+                properties: { code: { type: 'string' }, message: { type: 'string' } },
+              },
+            },
             required: ['ok'],
           },
           render: (_a: any, v: any) => [{ type: 'text', text: String(v?.text ?? '') }],
         },
         execute: async (args: any) => {
-          if (sessionModeFor(agent?.session) !== 'enabled') {
-            return toolSafeValue({ ok: false, text: '当前会话不允许写入记忆；请选择“启用”模式' });
-          }
+          const mode = sessionModeFor(agent?.session);
+          if (mode === 'disabled') return toolSafeValue(memoryFailure('write', 'SESSION_DISABLED', '当前会话已完全禁用记忆功能'));
+          if (mode !== 'enabled') return toolSafeValue(memoryFailure('write', 'READONLY_MODE', '当前会话不允许写入记忆；请选择“启用”模式'));
+          const content = String(args?.content || '').trim();
+          if (!content) return toolSafeValue(memoryFailure('write', 'INVALID_CONTENT', 'content 不能为空'));
           return toolSafeValue(await writeMemory({
-            content: String(args?.content || '').trim(),
+            content,
             atomType: args?.type,
             importance: args?.importance,
             entities: args?.entities,

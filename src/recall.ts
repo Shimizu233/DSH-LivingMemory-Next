@@ -34,7 +34,7 @@ const dbm = require('./db');
 const graph = require('./graph');
 const llm = require('./llm');
 const { tokenizeQuery, toFtsQuery } = require('./jieba');
-const { weightOf } = require('./atom');
+const { rankingWeightOf } = require('./atom');
 const { finiteNumber, normalizeTimestampSeconds } = require('./time');
 const { assertEmbeddingDimension } = require('./vector');
 
@@ -189,7 +189,7 @@ function decayChannel(db: any, cfg: any, { statuses, sessionId, scope, pool }: a
   const scored: any = [];
   for (const row of rows) {
     if (!inScope(row, { sessionId, scope })) continue;
-    scored.push({ id: Number(row.id), score: weightOf(row, now), row });
+    scored.push({ id: Number(row.id), score: rankingWeightOf(row, now), row });
   }
   scored.sort((a: any, b: any) => b.score - a.score || a.id - b.id);
   return scored;
@@ -626,13 +626,16 @@ async function searchMemories(db: any, {
   // 5) RRF 融合
   const rrfK = num(cfg.rrfK, DEFAULT_RRF_K);
   const routeWeights: any = { ...DEFAULT_ROUTE_WEIGHTS, ...(cfg.routeWeights || {}) };
-  const routeLists: any = { fts: ftsRanked, vector: vectorRanked, decay: decayRanked, graph: graphRanked };
+  const relatedIds = new Set([...ftsRanked, ...vectorRanked, ...graphRanked].map((hit: any) => Number(hit.id)));
+  // 衰减只是相关候选的附加证据，不是独立候选来源；无关记忆再新、再重要也不能进池。
+  const decayRelevant = decayRanked.filter((hit: any) => relatedIds.has(Number(hit.id)));
+  const routeLists: any = { fts: ftsRanked, vector: vectorRanked, decay: decayRelevant, graph: graphRanked };
   const fused = rrfFuse(routeLists, { k: rrfK, weights: routeWeights });
   // 衰减路只补充相关结果；词面、向量、图谱都没有命中时不注入无关记忆。
   if (!ftsRanked.length && !vectorRanked.length && !graphRanked.length) {
     empty.elapsedMs = Date.now() - started;
     empty.diagnostics = {
-      fts: 0, vector: 0, decay: decayRanked.length, graph: 0,
+      fts: 0, vector: 0, decay: 0, decayScanned: decayRanked.length, graph: 0,
       candidateK, rerank: idleRerank,
     };
     return empty;
@@ -640,7 +643,7 @@ async function searchMemories(db: any, {
   if (!fused.size) {
     empty.elapsedMs = Date.now() - started;
     empty.diagnostics = {
-      fts: ftsRanked.length, vector: vectorRanked.length, decay: decayRanked.length, graph: graphRanked.length,
+      fts: ftsRanked.length, vector: vectorRanked.length, decay: decayRelevant.length, decayScanned: decayRanked.length, graph: graphRanked.length,
       candidateK, rerank: idleRerank,
     };
     return empty;
@@ -685,12 +688,12 @@ async function searchMemories(db: any, {
 
     const rrfNormalized = Math.min(1, item.rrf / maxRrf);
     const importance = clamp01(row.importance ?? 0.5);
-    const anchor = normalizeTimestampSeconds(row.last_accessed_at || row.created_at) ?? now;
+    const anchor = normalizeTimestampSeconds(row.updated_at || row.created_at) ?? now;
     const daysOld = Math.max(0, (now - anchor) / 86400);
     const recency = Math.exp(-decayRate * daysOld);
     const atomWeight = weightById.has(item.id)
       ? weightById.get(item.id)
-      : weightOf(row, now);
+      : rankingWeightOf(row, now);
     // 衰减/权重信号用「绝对」原子权重（0..1），不做池内归一化：
     // 池内归一化会让任意一条记忆总拿到 1.0，把最终分整体顶高
     const decaySignal = clamp01(atomWeight);
@@ -759,7 +762,8 @@ async function searchMemories(db: any, {
     diagnostics: {
       fts: ftsRanked.length,
       vector: vectorRanked.length,
-      decay: decayRanked.length,
+      decay: decayRelevant.length,
+      decayScanned: decayRanked.length,
       graph: graphRanked.length,
       candidateK,
       embedding: embeddingMode(cfg),
@@ -769,17 +773,17 @@ async function searchMemories(db: any, {
 }
 
 /**
- * 命中反馈：累加 access_count 并刷新 last_accessed_at（同 memory_engine 的 touch 语义）。
+ * 命中反馈：只累加 access_count 与 last_accessed_at；updated_at 专属于内容变更。
  * @returns {number} 实际更新的行数
  */
 function recordAccess(db: any, ids: any) {
   const unique: any = [...new Set((Array.isArray(ids) ? ids : [ids]).map(Number).filter(Number.isFinite))];
   if (!unique.length) return 0;
   const now = dbm.nowSec();
-  const stmt = db.prepare('UPDATE memories SET access_count = access_count + 1, last_accessed_at = ?, updated_at = ? WHERE id = ?');
+  const stmt = db.prepare('UPDATE memories SET access_count = access_count + 1, last_accessed_at = ? WHERE id = ?');
   let updated = 0;
   for (const id of unique) {
-    updated += Number(stmt.run(now, now, id).changes || 0);
+    updated += Number(stmt.run(now, id).changes || 0);
   }
   return updated;
 }

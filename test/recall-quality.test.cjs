@@ -91,6 +91,23 @@ test('无相关通道时负例零注入', async () => {
   close();
 });
 
+test('衰减路只重排相关候选，不引入近期无关记忆', async () => {
+  const { db, close } = freshDb();
+  const relevant = addMemory(db, '猫娘是主人喜欢的角色设定', { importance: 0.1 });
+  const unrelated = addMemory(db, '今天修理自行车并检查了天气预报', { importance: 1 });
+  const result = await recall.searchMemories(db, {
+    query: '猫娘', limit: 10, cfg: { rerank: false },
+  });
+  assert.ok(result.hits.some(hit => hit.id === relevant), '真实词面命中必须保留');
+  assert.ok(!result.hits.some(hit => hit.id === unrelated), '高重要性新记忆也不得凭空进池');
+  for (const hit of result.hits) {
+    assert.ok(hit.signals.fts !== null || hit.signals.vector !== null
+      || hit.signals.graph !== null || hit.signals.ppr !== null,
+    `候选 #${hit.id} 必须至少有一个相关性通道`);
+  }
+  close();
+});
+
 test('关键词与图谱证据绕过向量阈值，纯向量结果仍受阈值约束', async () => {
   const { db, close } = freshDb();
   const lexical = addMemory(db, '滑雪场是冬季运动场所', { importance: 0.01 });
