@@ -13,7 +13,7 @@ test('显式检索使用独立可读格式，保留分数与全部通道', () =>
         id: 101, atom_type: 'preference', content: '主人喜欢猫娘角色',
         created_at: 1760000000, updated_at: 1760000000,
       },
-      signals: { fts: 0.75, vector: null, graph: 0.25, ppr: null, decay: 0.5, rerank: 0.8 },
+      signals: { fts: 0.75, vector: null, graph: 0.25, ppr: null, decay: 0.5, weight: 0.16, rerank: 0.8 },
       ranks: { fts: 0, graph: 1, rerank: 0 },
       rrf: 0.025,
     }],
@@ -29,6 +29,7 @@ test('显式检索使用独立可读格式，保留分数与全部通道', () =>
   assert.match(text, /vector=-/);
   assert.match(text, /graph=0\.250/);
   assert.match(text, /decay=0\.500/);
+  assert.match(text, /weight=0\.160/);
   assert.match(text, /rerank=0\.800/);
   assert.match(text, /主人喜欢猫娘角色/);
 });

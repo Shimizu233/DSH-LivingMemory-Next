@@ -108,6 +108,17 @@ test('衰减路只重排相关候选，不引入近期无关记忆', async () =>
   close();
 });
 
+test('中文单字查询可前缀命中猫娘与猫咪，停用词仍不扩张', async () => {
+  const { db, close } = freshDb();
+  const catGirl = addMemory(db, '猫娘有敏锐的听觉');
+  const cat = addMemory(db, '猫咪喜欢在窗台晒太阳');
+  assert.equal(recall.ftsChannel(db, ['猫'], { limit: 20 }).length, 2);
+  const result = await recall.searchMemories(db, { query: '猫', limit: 10, cfg: { rerank: false } });
+  assert.deepEqual(new Set(result.hits.map(hit => hit.id)), new Set([catGirl, cat]));
+  assert.equal(recall.ftsChannel(db, [], { limit: 20 }).length, 0);
+  close();
+});
+
 test('关键词与图谱证据绕过向量阈值，纯向量结果仍受阈值约束', async () => {
   const { db, close } = freshDb();
   const lexical = addMemory(db, '滑雪场是冬季运动场所', { importance: 0.01 });

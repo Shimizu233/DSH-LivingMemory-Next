@@ -34,7 +34,7 @@ const dbm = require('./db');
 const graph = require('./graph');
 const llm = require('./llm');
 const { tokenizeQuery, toFtsQuery } = require('./jieba');
-const { rankingWeightOf } = require('./atom');
+const { computeDecayScore, rankingWeightOf } = require('./atom');
 const { finiteNumber, normalizeTimestampSeconds } = require('./time');
 const { assertEmbeddingDimension } = require('./vector');
 
@@ -490,8 +490,12 @@ function graphChannel(db: any, cfg: any, tokens: any, { sessionId, statuses, log
   });
   if (!memories.length) return { ranked: [], pprByMemory: new Map(), seeds };
 
-  // 每条记忆取「命中节点里最大的 PPR 分数」作为 ppr 信号
+  // 只有直接匹配查询的节点才能提供候选与结构证据。
+  // 扩展节点仅用于 PPR 扩散；若把远邻也计入 hitCount，生产图里的 fact+topic
+  // 会让每条记忆都拿满结构分，和查询是否相关无关。
   const pprByMemory = new Map();
+  const seedSet = new Set(seeds.map(Number));
+  const directNodesByMemory = new Map<number, Set<number>>();
   const memoryIds = memories.map((m: any) => m.memoryId);
   const placeholders = memoryIds.map(() => '?').join(',');
   try {
@@ -500,16 +504,27 @@ function graphChannel(db: any, cfg: any, tokens: any, { sessionId, statuses, log
         JOIN graph_entries ge ON ge.id = gen.entry_id
         WHERE ge.source_memory_id IN (${placeholders})`).all(...memoryIds);
     for (const row of rows) {
-      const score = ppr.get(Number(row.nid));
-      if (score === undefined) continue;
       const mid = Number(row.mid);
+      const nid = Number(row.nid);
+      if (!seedSet.has(nid)) continue;
+      let directNodes = directNodesByMemory.get(mid);
+      if (!directNodes) { directNodes = new Set(); directNodesByMemory.set(mid, directNodes); }
+      directNodes.add(nid);
+      const score = ppr.get(nid);
+      if (score === undefined) continue;
       if (!pprByMemory.has(mid) || pprByMemory.get(mid) < score) pprByMemory.set(mid, score);
     }
   } catch (e: any) {
     logger.warn(`[recall] PPR 归属统计失败，图谱 ppr 信号缺失: ${e.message}`);
   }
 
-  const ranked = memories.map((m: any) => ({ id: m.memoryId, score: m.score }));
+  const ranked = memories
+    .filter((m: any) => directNodesByMemory.has(Number(m.memoryId)))
+    .map((m: any) => {
+      const hitCount = directNodesByMemory.get(Number(m.memoryId))?.size || 0;
+      return { id: Number(m.memoryId), score: Math.min(1, 0.35 + 0.15 * hitCount) };
+    })
+    .sort((a: any, b: any) => b.score - a.score || a.id - b.id);
   return { ranked, pprByMemory, seeds };
 }
 
@@ -662,9 +677,6 @@ async function searchMemories(db: any, {
   const maxRrf = activeRouteWeight > 0 ? activeRouteWeight / (rrfK + 1) : (candidates[0].rrf || 1);
   const maxFts = Math.max(0, ...ftsRanked.map((h: any) => h.score)) || 1;
   const maxVector = Math.max(0, ...vectorRanked.map((h: any) => h.score)) || 1;
-  const maxGraph = Math.max(0, ...graphRanked.map((h: any) => h.score)) || 1;
-  const maxPpr = Math.max(0, ...pprByMemory.values()) || 1;
-
   const decayRate = Math.max(0, num(cfg.decayRate, 0.01));
   const wRel = Math.max(0, num(cfg.scoreAlpha, 0.45));
   const wImp = Math.max(0, num(cfg.scoreBeta, 0.20));
@@ -694,24 +706,27 @@ async function searchMemories(db: any, {
     const atomWeight = weightById.has(item.id)
       ? weightById.get(item.id)
       : rankingWeightOf(row, now);
-    // 衰减/权重信号用「绝对」原子权重（0..1），不做池内归一化：
-    // 池内归一化会让任意一条记忆总拿到 1.0，把最终分整体顶高
-    const decaySignal = clamp01(atomWeight);
+    // 综合权重参与排序；signals.decay 只展示纯衰减，signals.weight 才展示综合权重。
+    // 两者都不做池内归一化，避免池中任意一条被顶到 1.0。
+    const weightSignal = clamp01(atomWeight);
+    const decaySignal = clamp01(computeDecayScore(row.decay_type, row.base_ttl_days, daysOld));
 
     const ftsSignal = item.raw.fts === undefined ? null : clamp01(item.raw.fts / maxFts);
     const vectorSignal = item.raw.vector === undefined ? null : clamp01(item.raw.vector / maxVector);
-    const graphSignal = item.raw.graph === undefined ? null : clamp01(item.raw.graph / maxGraph);
-    const pprSignal = pprByMemory.has(item.id) ? clamp01(pprByMemory.get(item.id) / maxPpr) : null;
+    // 两者都是绝对证据：不做池内 max 归一化，否则总有一个无关候选被顶到 1。
+    const graphSignal = item.raw.graph === undefined ? null : clamp01(item.raw.graph);
+    const pprSignal = pprByMemory.has(item.id) ? clamp01(pprByMemory.get(item.id)) : null;
 
     // 文档路：相关性 + 重要性 + 新鲜度 + 原子权重（上游 hybrid_retriever 的加权求和）
     const documentRoute = (wRel * rrfNormalized
       + wImp * importance
       + wRec * recency
-      + wDecay * decaySignal) / weightTotal;
+      + wDecay * weightSignal) / weightTotal;
 
-    const graphRoute = Math.max(graphSignal ?? 0, pprSignal ?? 0);
+    const graphRoute = 1 - (1 - (graphSignal ?? 0)) * (1 - (pprSignal ?? 0));
     let score: any;
-    if (graphRoute > 0) {
+    if (graphRoute > 0 && (ftsSignal !== null || vectorSignal !== null)) {
+      // 图谱可独立发现邻居候选，但额外加分要求另一路独立确认，避免远邻固定吃 +0.15。
       score = (docRouteWeight * documentRoute + graphRouteWeight * graphRoute) / routeTotal;
       // 跨路共识奖励（默认 0，开启后 FTS/向量 与图谱同时命中的结果再加一点）
       if (crossRouteBonus > 0 && graphSignal !== null && (ftsSignal !== null || vectorSignal !== null)) {
@@ -719,7 +734,7 @@ async function searchMemories(db: any, {
       }
       score = Math.min(1, score);
     } else {
-      // 无图谱证据：退化为纯文档路（同 upstream dual_route：无图结果直接返回文档路）
+      // 无图谱证据，或只有图谱发现而缺少词面/向量确认：保留候选，但不加图谱奖励。
       score = documentRoute;
     }
 
@@ -727,6 +742,7 @@ async function searchMemories(db: any, {
       fts: ftsSignal,
       vector: vectorSignal,
       decay: decaySignal,
+      weight: weightSignal,
       ppr: pprSignal,
       graph: graphSignal,
     };

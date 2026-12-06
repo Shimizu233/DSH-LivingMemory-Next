@@ -59,6 +59,7 @@ export function formatMemorySearchResults({ query, hits, elapsedMs = 0 }: any): 
       + ` · graph=${decimal(signals.graph, 3)}`
       + ` · ppr=${decimal(signals.ppr, 3)}`
       + ` · decay=${decimal(signals.decay, 3)}`
+      + ` · weight=${decimal(signals.weight, 3)}`
       + ` · rerank=${decimal(signals.rerank, 3)}`,
     );
   });

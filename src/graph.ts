@@ -806,6 +806,15 @@ function matchNodeIds(db: any, tokens: any, { limit = 24, statuses = null }: any
 
   // (a) FTS：节点 -> 条目 -> 条目节点（同上游的 bigram 节点索引意图）
   const ftsQuery = toEntryFtsQuery(normalized);
+  // FTS 命中的是条目；不能让关系另一端也冒充查询节点。
+  // canonical_value 自身仍须匹配查询词，LIKE 回退也复用同一组条件。
+  const nodeClauses: any[] = [];
+  const nodeParams: any[] = [];
+  for (const token of normalized) {
+    const escaped = token.replace(/[%_\\]/g, (m: any) => `\\${m}`);
+    nodeClauses.push("gn.canonical_value LIKE ? ESCAPE '\\'");
+    nodeParams.push(`%${escaped}%`);
+  }
   if (ftsQuery) {
     const archiveSql = archiveFilterSql(db, 'ge.source_memory_id', statuses);
     try {
@@ -815,20 +824,15 @@ function matchNodeIds(db: any, tokens: any, { limit = 24, statuses = null }: any
           JOIN graph_entries ge ON ge.id = f.entry_id
           JOIN graph_entry_nodes gen ON gen.entry_id = ge.id
           JOIN graph_nodes gn ON gn.id = gen.node_id
-          WHERE graph_entries_fts MATCH ?${archiveSql}`)
-        .all(ftsQuery, ...archiveFilterParams(statuses)));
+          WHERE graph_entries_fts MATCH ? AND (${nodeClauses.join(' OR ')})${archiveSql}`)
+        .all(ftsQuery, ...nodeParams, ...archiveFilterParams(statuses)));
     } catch { /* FTS 表达式异常不阻断召回，退回 LIKE */ }
   }
 
   // (b) LIKE 兜底（旧库回填前、以及 FTS 覆盖不到的构造词）
   if (rowsById.size < maxItems) {
-    const clauses: any = [];
-    const params: any = [];
-    for (const token of normalized) {
-      const escaped = token.replace(/[%_\\]/g, (m: any) => `\\${m}`);
-      clauses.push("gn.canonical_value LIKE ? ESCAPE '\\'");
-      params.push(`%${escaped}%`);
-    }
+    const clauses = nodeClauses;
+    const params = nodeParams;
     const archiveSql = archiveFilterSql(db, 'ge.source_memory_id', statuses);
     // 有归档过滤时，LIKE 也按「该节点的至少一条条目满足过滤」判断。
     // 参数按 SQL 出现顺序拼接：WHERE(...LIKE...) 在前，子查询参数在后。

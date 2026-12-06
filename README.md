@@ -193,7 +193,7 @@ LivingMemory 是一个本地长期记忆插件。它从对话中提炼记忆，�
 | `get` | 按 id 读取一条记忆 |
 | `forget` | 将一条记忆标记为已遗忘 |
 
-`search` 使用独立的诊断输出，不套用自动注入的 `<RAG-Faiss-Memory>` 包装。结果包含查询词、返回条数、耗时，以及每条记忆的分数和 FTS／向量／图谱／衰减／精排信号；结构化 `items` 同时保留 `signals`、`ranks` 与 `rrf`。
+`search` 使用独立的诊断输出，不套用自动注入的 `<RAG-Faiss-Memory>` 包装。结果包含查询词、返回条数、耗时，以及每条记忆的分数和 FTS／向量／图谱／纯衰减／综合权重／精排信号；结构化 `items` 同时保留 `signals`、`ranks` 与 `rrf`。
 
 ### `memory_write`
 

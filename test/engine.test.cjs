@@ -236,6 +236,8 @@ test('searchMemories：相关记忆排第一，signals 记录各路证据', asyn
   assert.ok(signals.fts > 0, 'FTS 信号应命中');
   assert.ok(signals.graph !== null && signals.graph > 0, '图谱信号应命中');
   assert.equal(signals.vector, null, '未开向量时不产生向量信号');
+  assert.ok(Math.abs(signals.decay - 1) < 1e-3, 'decay 只表示纯时间衰减');
+  assert.ok(Math.abs(signals.weight - 0.85 * 0.7) < 1e-3, 'weight 单独表示综合原子权重');
   // 分数单调递减
   for (let i = 1; i < result.hits.length; i++) {
     assert.ok(result.hits[i - 1].score >= result.hits[i].score);
@@ -276,6 +278,8 @@ test('searchMemories：图谱路能召回关键词不命中的邻居记忆，分
   const { db, close } = freshDb();
   const direct = addMemory(db, '张三约我周六去滑雪场', { importance: 0.7, sessionId: 's5' });
   const linked = addMemory(db, '那家雪场的初级道教练很靠谱', { importance: 0.6, sessionId: 's5' });
+  const bridge = addMemory(db, '桥接节点记录', { importance: 0.9, sessionId: 's5' });
+  const far = addMemory(db, '3D 位置 NaN 根因是 home 坐标', { importance: 0.9, sessionId: 's5' });
   graph.upsertEntities(db, {
     memoryId: direct,
     content: '张三约我周六去滑雪场',
@@ -288,6 +292,20 @@ test('searchMemories：图谱路能召回关键词不命中的邻居记忆，分
     entities: [{ type: 'topic', value: '滑雪场' }],
     sessionId: 's5',
   });
+  // 桥接记忆同时连接查询主题与遥远的 3D 主题；远端记忆本身只挂在 3D 节点上。
+  graph.upsertEntities(db, {
+    memoryId: bridge,
+    content: '桥接记录',
+    entities: [{ type: 'topic', value: '滑雪场' }, { type: 'topic', value: '3D渲染' }],
+    relationEdges: [{ source: 'topic:滑雪场', target: 'topic:3D渲染', relationType: 'related' }],
+    sessionId: 's5',
+  });
+  graph.upsertEntities(db, {
+    memoryId: far,
+    content: '3D 位置 NaN 根因是 home 坐标',
+    entities: [{ type: 'topic', value: '3D渲染' }],
+    sessionId: 's5',
+  });
 
   const result = await recall.searchMemories(db, {
     query: '滑雪场', cfg: { rerank: false }, sessionId: 's5', limit: 5,
@@ -297,9 +315,12 @@ test('searchMemories：图谱路能召回关键词不命中的邻居记忆，分
   assert.equal(linkedHit.signals.fts, null, '该记忆的词面确实没有命中「滑雪场」');
   assert.ok(linkedHit.signals.graph > 0, '图谱路应给出证据');
   assert.equal(result.hits[0].id, direct, '直接命中关键词的记忆仍排第一');
+  assert.ok(!result.hits.some(hit => hit.id === far), '只有远端扩散节点的无关记忆不得进池');
   for (const hit of result.hits) {
     assert.ok(hit.score > 0 && hit.score <= 1, `分数应在 (0,1]，实际 ${hit.score}`);
     assert.ok(hit.score < 1, '最终分不应饱和到 1');
+    if (hit.signals.graph !== null) assert.ok(hit.signals.graph < 1, '图谱结构信号不应被池内归一化顶满');
+    if (hit.signals.ppr !== null) assert.ok(hit.signals.ppr < 1, 'PPR 应保留绝对概率而非池内第一名满分');
   }
   close();
 });

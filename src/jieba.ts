@@ -71,7 +71,11 @@ function tokenizeQuery(text: any) {
 function toFtsQuery(tokens: any, { prefix = true }: any = {}) {
   const esc = tokens
     .filter((t: any) => t && /[\p{L}\p{N}]/u.test(t))
-    .map((t: any) => '"' + t.replace(/"/g, '""') + '"' + (prefix && t.length > 1 ? '*' : ''));
+    .map((t: any) => {
+      // 中文单字也需要前缀：否则“猫”无法命中被 jieba 当作一个词索引的“猫娘/猫咪”。
+      const singleCjk = t.length === 1 && /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/u.test(t);
+      return '"' + t.replace(/"/g, '""') + '"' + (prefix && (t.length > 1 || singleCjk) ? '*' : '');
+    });
   if (!esc.length) return null;
   // FTS5 特殊字符已通过引号转义；用 OR 拉召回，排序交给 bm25 与 RRF
   return esc.join(' OR ');

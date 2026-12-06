@@ -95,10 +95,13 @@ test('Host 三态隔离工具、提示词、召回和采集，不影响另一会
     const readB = b.agentReg.tools.find(item => item.name === 'memory');
 
     await command.handler({ agent: a.agent, rawInput: 'inject' });
-    assert.equal((await writeA.execute({ content: '仅注入时不应写入' }, {})).ok, false);
-    assert.equal((await writeA.execute({ content: '仅注入时不应写入' }, {})).errorCode, 'READONLY_MODE');
+    const deniedWrite = await writeA.execute({ content: '仅注入时不应写入' }, {});
+    assert.equal(deniedWrite.ok, false);
+    assert.equal(deniedWrite.errorCode, 'READONLY_MODE');
     assert.equal((await readA.execute({ action: 'stats' }, {})).ok, true);
-    assert.equal((await readA.execute({ action: 'forget', id: 1 }, {})).ok, false);
+    const deniedForget = await readA.execute({ action: 'forget', id: 1 }, {});
+    assert.equal(deniedForget.ok, false);
+    assert.equal(deniedForget.text, deniedWrite.text, '仅注入的读取工具与写入工具应使用同一拒绝文案');
     assert.equal((await writeB.execute({ content: '另一会话仍可正常写入', type: 'factual' }, {})).ok, true);
     const explicit = await readB.execute({ action: 'search', query: '另一会话' }, {});
     assert.equal(explicit.ok, true);

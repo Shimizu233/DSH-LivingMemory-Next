@@ -679,7 +679,7 @@ function apply(ctx: any, rawConfig: any = {}) {
           const mode = sessionModeFor(agent?.session);
           if (mode === 'disabled') return memoryFailure(action, 'SESSION_DISABLED', '当前会话已完全禁用记忆功能');
           if (action === 'forget' && mode !== 'enabled') {
-            return memoryFailure(action, 'READONLY_MODE', '当前会话为仅注入模式，不能修改记忆');
+            return memoryFailure(action, 'READONLY_MODE', '当前会话为仅注入模式，只允许读取和注入，不能写入或遗忘记忆');
           }
           const limit = Math.min(50, Math.max(1, Number(args?.limit ?? refreshConfig().recallTopK) || 10));
           if (action === 'search') {
@@ -771,7 +771,7 @@ function apply(ctx: any, rawConfig: any = {}) {
         execute: async (args: any) => {
           const mode = sessionModeFor(agent?.session);
           if (mode === 'disabled') return toolSafeValue(memoryFailure('write', 'SESSION_DISABLED', '当前会话已完全禁用记忆功能'));
-          if (mode !== 'enabled') return toolSafeValue(memoryFailure('write', 'READONLY_MODE', '当前会话不允许写入记忆；请选择“启用”模式'));
+          if (mode !== 'enabled') return toolSafeValue(memoryFailure('write', 'READONLY_MODE', '当前会话为仅注入模式，只允许读取和注入，不能写入或遗忘记忆'));
           const content = String(args?.content || '').trim();
           if (!content) return toolSafeValue(memoryFailure('write', 'INVALID_CONTENT', 'content 不能为空'));
           return toolSafeValue(await writeMemory({
