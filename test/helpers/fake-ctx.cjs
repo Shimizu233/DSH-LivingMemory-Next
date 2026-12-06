@@ -17,10 +17,14 @@ function makeFakeCtx(options = {}) {
     apiKey = '',
     hasCredentials = true,
     hasWebServer = true,
+    hasCommands = true,
+    hasSessionProjections = true,
     loggerTag = 'fake',
   } = options;
 
-  const reg = { tools: [], sections: [], events: [], routes: [], injections: [] };
+  const reg = {
+    tools: [], sections: [], events: [], routes: [], injections: [], commands: [], projections: [], restrictions: [], effects: [],
+  };
 
   const logger = {
     tag: loggerTag,
@@ -30,10 +34,24 @@ function makeFakeCtx(options = {}) {
     debug() { void this.tag; },
   };
 
+  function trackEffect(fn) {
+    const cleanup = fn();
+    let active = true;
+    const dispose = () => {
+      if (!active) return;
+      active = false;
+      const index = reg.effects.indexOf(dispose);
+      if (index >= 0) reg.effects.splice(index, 1);
+      if (typeof cleanup === 'function') cleanup();
+    };
+    reg.effects.push(dispose);
+    return dispose;
+  }
+
   /** 子作用域：把请求的依赖挂上去，作为 ctx.inject 的回调参数 */
   function childCtxFor(deps) {
     const child = {
-      effect(fn) { const d = fn(); return typeof d === 'function' ? d : () => {}; },
+      effect: trackEffect,
       on() { return () => {}; },
       logger,
     };
@@ -49,6 +67,22 @@ function makeFakeCtx(options = {}) {
           register(route) { reg.routes.push(route); return () => { const i = reg.routes.indexOf(route); if (i >= 0) reg.routes.splice(i, 1); }; },
         };
       }
+      if (dep === 'commands' && hasCommands) {
+        child.commands = {
+          register(def) {
+            reg.commands.push(def);
+            return () => { const i = reg.commands.indexOf(def); if (i >= 0) reg.commands.splice(i, 1); };
+          },
+        };
+      }
+      if (dep === 'sessionProjections' && hasSessionProjections) {
+        child.sessionProjections = {
+          async register(def) {
+            reg.projections.push(def);
+            return { stateOf(session) { return (session?.snapshotEvents?.() || []).reduce((state, event) => def.apply(state, event), def.init()); } };
+          },
+        };
+      }
     }
     return child;
   }
@@ -58,7 +92,7 @@ function makeFakeCtx(options = {}) {
     systemPrompt: {
       section(s) { reg.sections.push(s); return () => { const i = reg.sections.indexOf(s); if (i >= 0) reg.sections.splice(i, 1); }; },
     },
-    effect(fn) { const d = fn(); return typeof d === 'function' ? d : () => {}; },
+    effect: trackEffect,
     on(evt, fn, opts) { reg.events.push({ evt, fn, opts }); return () => { /* ignore */ }; },
     inject(deps, cb) {
       reg.injections.push(deps);
@@ -71,9 +105,9 @@ function makeFakeCtx(options = {}) {
 
   /** 模拟 agent 创建：返回 agent 对象，并触发已注册的 agent/created 监听器 */
   function createAgent(sessionId = 'sess-test') {
-    const agentReg = { tools: [] };
+    const agentReg = { tools: [], restrictions: [] };
     const agent = {
-      session: { id: sessionId },
+      session: { id: sessionId, ownEvents: () => [], snapshotEvents: () => [] },
       ctx: {
         tools: {
           register(def) {
@@ -87,8 +121,22 @@ function makeFakeCtx(options = {}) {
               if (j >= 0) reg.tools.splice(j, 1);
             };
           },
+          restrict({ deny }) {
+            const restriction = { agent, deny: [...deny] };
+            agentReg.restrictions.push(restriction);
+            reg.restrictions.push(restriction);
+            return () => {
+              const i = agentReg.restrictions.indexOf(restriction); if (i >= 0) agentReg.restrictions.splice(i, 1);
+              const j = reg.restrictions.indexOf(restriction); if (j >= 0) reg.restrictions.splice(j, 1);
+            };
+          },
         },
         effect(fn) { const d = fn(); return typeof d === 'function' ? d : () => {}; },
+        inject(deps, cb) {
+          if (!deps.includes('tools')) return { dispose() {} };
+          const cleanup = cb(agent.ctx);
+          return { dispose() { if (typeof cleanup === 'function') cleanup(); } };
+        },
         systemPrompt: ctx.systemPrompt,
       },
     };
@@ -103,7 +151,11 @@ function makeFakeCtx(options = {}) {
 
   const emitter = (evt) => reg.events.filter((e) => e.evt === evt).map((e) => e.fn);
 
-  return { ctx, reg, createAgent, reCreateAgent, emitter };
+  function dispose() {
+    for (const effect of [...reg.effects].reverse()) effect();
+  }
+
+  return { ctx, reg, createAgent, reCreateAgent, emitter, dispose };
 }
 
 module.exports = { makeFakeCtx };

@@ -102,7 +102,8 @@ async function acheck(name, fn) {
   });
 
   // ── 采集 ────────────────────────────────────────────────
-  const sessionEvent = reg.events.find((e) => e.evt === 'session/event').fn;
+  // 新增的模式跟踪器以 prepend 注册；这里仍取原来的对话采集监听器。
+  const sessionEvent = reg.events.find((e) => e.evt === 'session/event' && e.opts?.prepend !== true).fn;
   const session = { id: 'sess-int-1' };
   sessionEvent(session, { type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: '我们正在评估 LivingMemory 的记忆看板' }], source: { kind: 'user' } } });
   sessionEvent(session, { type: 'assistant/message', data: { message: { role: 'assistant', content: [{ type: 'text', text: '收到，我来检查混合召回' }] } } });

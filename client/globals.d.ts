@@ -42,7 +42,7 @@ declare module 'react/jsx-runtime' {
 }
 
 /**
- * `react` 的最小面：只声明本插件用到的三个 Hook。
+ * `react` 的最小面：只声明本插件用到的 Hook。
  * 签名刻意宽松（any 兜底重载），避免在没有官方类型时与严格模式打架。
  */
 declare module 'react' {
@@ -53,4 +53,6 @@ declare module 'react' {
   function useEffect(effect: () => void | (() => void), deps?: readonly any[]): void;
   /** 依赖不变时复用同一个回调。 */
   function useCallback<T extends (...args: any[]) => any>(callback: T, deps: readonly any[]): T;
+  /** 保存跨渲染但不触发渲染的可变引用。 */
+  function useRef<T>(initial: T): { current: T };
 }

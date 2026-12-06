@@ -1224,10 +1224,11 @@ class MemoryExtractor {
    * @param {(text:string, opts?:Record<string, any>)=>Promise<number[]>} [o.embedder] - 可注入的向量器
    * @param {(()=>Record<string, any>)|Record<string, any>} [o.llmService] - 宿主 ctx.llm（或返回它的函数）；用于 llmRoute=session
    * @param {(sessionId:string)=>({provider:string,model:string}|null)} [o.routeResolver] - 会话当前路由查询
+   * @param {(sessionId:string)=>boolean} [o.canWrite] - 当前会话是否仍允许提取落库
    */
   constructor({
     db, cfg = {}, logger, credentials = null, llm = null, embedder = null,
-    llmService = null, routeResolver = null, diag = null,
+    llmService = null, routeResolver = null, diag = null, canWrite = null,
   }: any = {}) {
     if (!db) throw new TypeError('MemoryExtractor: 需要 db（node:sqlite DatabaseSync）');
     this.db = db;
@@ -1239,6 +1240,15 @@ class MemoryExtractor {
     this.llmService = llmService;
     this.routeResolver = routeResolver;
     this.diag = diag;
+    this.canWrite = canWrite;
+  }
+
+  _assertWritable(sessionId: any) {
+    let allowed = true;
+    try { if (typeof this.canWrite === 'function') allowed = this.canWrite(String(sessionId || '')) !== false; }
+    catch { allowed = false; }
+    if (allowed) return;
+    throw Object.assign(new Error('当前会话不是启用模式，已停止提取落库'), { code: 'SESSION_MODE_READONLY' });
   }
 
   /** 宿主 LLM 服务（惰性取，插件加载时可能还没注入）。 */
@@ -1277,6 +1287,9 @@ class MemoryExtractor {
     const sid = String(sessionId || '').trim();
     if (!sid) {
       return { skipped: true, reason: 'missing-session', created: 0, merged: 0, ids: [] as any[], embedded: 0 };
+    }
+    if (typeof this.canWrite === 'function' && this.canWrite(sid) === false) {
+      return { skipped: true, reason: 'session-mode', created: 0, merged: 0, ids: [] as any[], embedded: 0 };
     }
     // O13：先剔除合成消息，阈值与分段都基于真实人类输入
     const initialScan = this._scanPending(sid);
@@ -1318,6 +1331,10 @@ class MemoryExtractor {
     let failure: any = null;
 
     for (let segmentIndex = 0; segmentIndex < maxSegments; segmentIndex += 1) {
+      if (typeof this.canWrite === 'function' && this.canWrite(sid) === false) {
+        lastReason = 'session-mode';
+        break;
+      }
       if (signal && signal.aborted) {
         if (!failure) failure = Object.assign(new Error('aborted'), { name: 'AbortError' });
         break;
@@ -1405,6 +1422,11 @@ class MemoryExtractor {
         segments += 1;
         lastReason = null;
       } catch (e: any) {
+        if (e?.code === 'SESSION_MODE_READONLY') {
+          // 不使用普通失败重试路径：它会更改游标/写入诊断，违反当前会话的只读状态。
+          lastReason = 'session-mode';
+          break;
+        }
         const aborted = Boolean(signal && signal.aborted) || e?.name === 'AbortError';
         const nextRetry = retryCount + 1;
         this._fail(opId, e, { signal, messages, sessionId: sid, startedAt, step: 'llm_call', segment: segmentIndex + 1 });
@@ -1745,6 +1767,7 @@ class MemoryExtractor {
    * @returns {Promise<{created:number, merged:number, ids:number[], atoms:number, embedded:number}>}
    */
   async _persist({ parsed, sessionId, personaId, source, messages = [], signal = null }: any) {
+    this._assertWritable(sessionId);
     const atoms = this._atomsFromParsed(parsed, { sessionId, personaId });
     const ids: any = [];
     const supersededIds = Array.isArray(parsed.superseded_memory_ids) ? parsed.superseded_memory_ids : [];
@@ -1807,6 +1830,8 @@ class MemoryExtractor {
     }
 
     embedded = await this._writeVectors(pendingVectors, { signal });
+    // 向量请求可能等待较久；返回后重新确认，避免模式切换继续推进替代关系。
+    this._assertWritable(sessionId);
 
     // 先写入新证据，再标记旧记忆被替代；重复抽取不会重复累加计数。
     for (const rawId of supersededIds) {

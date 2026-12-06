@@ -17,12 +17,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const zlib = require('node:zlib');
+const { SESSION_MODE_COMMAND, normalizeSessionMode } = require('./session-mode');
 
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 const LOG_NAME = /^session.*\.jsonl\.zstd$/;
 
 /** 默认会话根目录：`~/.dsh/sessions`（DSH 的默认 DSH_HOME 布局）。 */
 function defaultSessionsRoot() {
+  const dshHome = String(process.env.DSH_HOME || '').trim();
+  if (dshHome) return path.resolve(dshHome, 'sessions');
   return path.join(os.homedir(), '.dsh', 'sessions');
 }
 
@@ -108,4 +111,43 @@ function readLastRequestHeader(sid: string, opts: { root?: string } = {}) {
   return readLastRequestHeaderFromFile(file);
 }
 
-module.exports = { defaultSessionsRoot, findSessionLog, frameOffsets, readLastRequestHeaderFromFile, readLastRequestHeader };
+/** 从单个日志文件读最后一次显式记忆模式；状态查询和非法命令不改变模式。 */
+function readLastSessionModeFromFile(file: any) {
+  let buf: any;
+  try { buf = fs.readFileSync(file); } catch { return null; }
+  const offsets = frameOffsets(buf);
+  for (let k = offsets.length - 1; k >= 0; k -= 1) {
+    const start = offsets[k];
+    const end = k + 1 < offsets.length ? offsets[k + 1] : buf.length;
+    let text: any;
+    try { text = zlib.zstdDecompressSync(buf.subarray(start, end)).toString('utf8'); } catch { continue; }
+    if (!text.includes(SESSION_MODE_COMMAND)) continue;
+    const lines = text.split('\n');
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const line = lines[i];
+      if (!line.trim() || !line.includes(SESSION_MODE_COMMAND)) continue;
+      let ev: any;
+      try { ev = JSON.parse(line); } catch { continue; }
+      if (ev.type !== 'command/run' || ev.data?.name !== SESSION_MODE_COMMAND) continue;
+      const mode = normalizeSessionMode(ev.data?.args);
+      if (mode) return mode;
+    }
+  }
+  return null;
+}
+
+/** 会话尚未 restore 时，供启动补跑读取它的持久模式。 */
+function readLastSessionMode(sid: string, opts: { root?: string } = {}) {
+  const file = findSessionLog(opts.root || defaultSessionsRoot(), sid);
+  return file ? readLastSessionModeFromFile(file) : null;
+}
+
+module.exports = {
+  defaultSessionsRoot,
+  findSessionLog,
+  frameOffsets,
+  readLastRequestHeaderFromFile,
+  readLastRequestHeader,
+  readLastSessionModeFromFile,
+  readLastSessionMode,
+};

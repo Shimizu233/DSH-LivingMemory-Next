@@ -23,7 +23,7 @@ import { jsx, jsxs, Fragment } from 'react/jsx-runtime';
 // `react/jsx-runtime` 都是宿主模块表的共享行 —— 官方 client 包同样
 // `require("react")`（见 dsh-timeline / dsh-experimental-liveshare 的 dist/client.js）。
 // 本插件不 import 任何 Harness Client 包。
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 /* ─────────────────────────── 双语词典 ─────────────────────────── */
 
@@ -147,6 +147,20 @@ const zh = {
   secretUnknown: '状态未知（读取失败）',
 
   boardHint: '会话右侧标签 → 看板地址',
+
+  sessionControl: '记忆注入',
+  sessionEnabled: '启用',
+  sessionInjectOnly: '仅注入',
+  sessionDisabled: '禁用',
+  sessionEnabledHint: '读取、注入、写入与自动提取全部开启',
+  sessionInjectOnlyHint: '可读取和注入，不写入、不采集或自动提取',
+  sessionDisabledHint: '本会话完全停用记忆功能',
+  sessionScopeHint: '仅影响当前会话，不影响其他对话',
+  sessionMenu: '选择当前会话的记忆模式',
+  sessionToggleTitle: '点击切换启用/禁用；右侧箭头可选择仅注入',
+  sessionCommandStatus: '本会话记忆模式',
+  sessionUsage: '用法：/livingmemory on、/livingmemory inject、/livingmemory off',
+  sessionFailed: '模式切换失败，请确认宿主已加载新版插件后重试。',
 } as const;
 
 type Dict = { [K in keyof typeof zh]: string };
@@ -271,6 +285,20 @@ const en: Dict = {
   secretUnknown: 'Unknown (read failed)',
 
   boardHint: 'Conversation tab → dashboard address',
+
+  sessionControl: 'Memory injection',
+  sessionEnabled: 'Enabled',
+  sessionInjectOnly: 'Inject only',
+  sessionDisabled: 'Disabled',
+  sessionEnabledHint: 'Read, inject, write, and automatic extraction are all on',
+  sessionInjectOnlyHint: 'Read and inject only; no writing, capture, or automatic extraction',
+  sessionDisabledHint: 'Turn off every memory capability for this conversation',
+  sessionScopeHint: 'Applies only to this conversation',
+  sessionMenu: 'Choose the memory mode for this conversation',
+  sessionToggleTitle: 'Click to toggle enabled/disabled; use the arrow for inject-only',
+  sessionCommandStatus: 'Memory mode for this conversation',
+  sessionUsage: 'Usage: /livingmemory on, /livingmemory inject, or /livingmemory off',
+  sessionFailed: 'Could not change the mode. Make sure the Host has loaded the new plugin, then retry.',
 };
 
 const dictionaries: Record<string, Dict> = { zh, en };
@@ -281,6 +309,9 @@ const LOCALE_NS = 'livingmemory';
 const SECTION_ID = 'livingmemory';
 /** 会话目标视图 id。 */
 const BOARD_VIEW_ID = 'livingmemory-board';
+const SESSION_CONTROL_ID = 'livingmemory-session-mode';
+const SESSION_MODE_COMMAND = 'livingmemory';
+const SESSION_MODE_PROJECTION_KEY = 'livingmemoryMode';
 const DEFAULT_BASE_PATH = '/livingmemory';
 const DEFAULT_TAB_LABEL = '记忆';
 /** `credentials.describe` 单次上限（Host 侧 zod `.max(64)`）。 */
@@ -296,6 +327,10 @@ interface HostObservable<T> {
 interface RemoteFailure {
   readonly code?: string;
   readonly message?: string;
+}
+
+interface CommandExecution {
+  readonly result?: { readonly kind: 'success' | 'error'; readonly text?: string };
 }
 
 type RemoteResult<T> =
@@ -384,6 +419,9 @@ interface ClientContext {
   configForms: { get<T>(entryId: string): ConfigForm };
   remote: {
     session: { modelCatalog(): Promise<RemoteResult<ModelCatalog>> };
+    commands: {
+      execute(sessionId: string, line: string, attachments: readonly unknown[]): Promise<RemoteResult<CommandExecution>>;
+    };
     credentials: {
       describe(refs: string[]): Promise<RemoteResult<Record<string, CredentialInfo>>>;
       set(ref: string, value: string): Promise<RemoteResult<unknown>>;
@@ -1538,6 +1576,223 @@ function SettingsPage(props: any): any {
   });
 }
 
+/* ─────────────────────────── 当前会话的记忆模式 ─────────────────────────── */
+
+type ClientSessionMode = 'enabled' | 'inject-only' | 'disabled';
+
+function clientSessionMode(value: unknown): ClientSessionMode | null {
+  return value === 'enabled' || value === 'inject-only' || value === 'disabled' ? value : null;
+}
+
+function sessionModeLabel(t: Translate, mode: ClientSessionMode): string {
+  if (mode === 'inject-only') return t('sessionInjectOnly');
+  if (mode === 'disabled') return t('sessionDisabled');
+  return t('sessionEnabled');
+}
+
+function MemoryIcon(): any {
+  return jsxs('svg', {
+    viewBox: '0 0 20 20', 'aria-hidden': true, focusable: false,
+    children: [
+      jsx('ellipse', { cx: 10, cy: 4.5, rx: 6.5, ry: 2.8 }, 'top'),
+      jsx('path', { d: 'M3.5 4.5v5c0 1.6 2.9 2.8 6.5 2.8s6.5-1.2 6.5-2.8v-5' }, 'middle'),
+      jsx('path', { d: 'M3.5 9.5v5c0 1.6 2.9 2.8 6.5 2.8 1.2 0 2.3-.1 3.2-.4' }, 'bottom'),
+      jsx('path', { d: 'M13 15.5h4m-2-2 2 2-2 2' }, 'arrow'),
+    ],
+  });
+}
+
+const SESSION_CONTROL_CSS = `
+.lm-session{position:relative;display:inline-flex;align-items:center;font-family:var(--dsw-font-family)}
+.lm-session-pill{display:inline-flex;align-items:center;height:28px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);overflow:hidden;transition:background .15s,border-color .15s,color .15s}
+.lm-session-pill[data-mode=enabled],.lm-session-pill[data-mode=inject-only]{background:var(--dsw-alias-state-business-tertiary);border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}
+.lm-session-pill[data-mode=inject-only]{border-style:dashed}
+.lm-session-pill[data-busy=true]{opacity:.65}
+.lm-session-toggle,.lm-session-chevron{display:inline-flex;align-items:center;gap:5px;height:100%;border:0;background:transparent;color:inherit;font:500 13px/20px var(--dsw-font-family);cursor:pointer;white-space:nowrap}
+.lm-session-toggle{padding:0 8px 0 10px}
+.lm-session-chevron{padding:0 7px 0 4px;border-left:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+.lm-session-toggle:hover:enabled,.lm-session-chevron:hover:enabled{background:var(--dsw-alias-interactive-bg-hover)}
+.lm-session-toggle:disabled,.lm-session-chevron:disabled{opacity:.45;cursor:not-allowed}
+.lm-session-toggle svg{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.lm-session-chevron svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.lm-session-current{font-size:11px;font-weight:600;padding:0 5px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent)}
+.lm-session-menu{position:absolute;left:0;bottom:calc(100% + 7px);width:264px;max-width:calc(100vw - 48px);padding:5px;border:1px solid var(--dsw-alias-border-l3);border-radius:10px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);z-index:40}
+.lm-session-item{display:grid;grid-template-columns:18px minmax(0,1fr);gap:7px;width:100%;padding:8px 7px;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;font:13px/18px var(--dsw-font-family);cursor:pointer}
+.lm-session-item:hover,.lm-session-item[aria-pressed=true]{background:var(--dsw-alias-interactive-bg-hover)}
+.lm-session-item[aria-pressed=true] .lm-session-item-title{color:var(--dsw-alias-state-business-primary);font-weight:600}
+.lm-session-check{line-height:18px;text-align:center;color:var(--dsw-alias-state-business-primary)}
+.lm-session-item-title{display:block}
+.lm-session-item-hint{display:block;margin-top:2px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+.lm-session-footer{margin:5px 7px 3px;padding-top:7px;border-top:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-tertiary);font:11px/16px var(--dsw-font-family)}
+.lm-session-error{color:var(--dsw-alias-state-error-primary);margin-bottom:5px}
+.lm-memory-command{display:inline-flex;align-items:center;gap:6px;min-height:28px;color:var(--dsw-alias-label-secondary);font:13px/20px var(--dsw-font-family)}
+.lm-memory-command[data-error=true]{color:var(--dsw-alias-state-error-primary)}
+.lm-memory-command svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+`;
+
+/** 命令切换也在聊天流里留一行简洁、可随界面语言变化的状态。 */
+function MemoryCommandRow(props: any): any {
+  const t: Translate = props.t;
+  const outcome = props.node?.outcome;
+  const raw = String(outcome?.text ?? '');
+  const mode = raw.startsWith(`${SESSION_MODE_COMMAND}:`)
+    ? clientSessionMode(raw.slice(SESSION_MODE_COMMAND.length + 1))
+    : null;
+  const text = !outcome
+    ? t('loading')
+    : outcome.kind === 'error'
+      ? t('sessionUsage')
+      : `${t('sessionCommandStatus')}：${mode ? sessionModeLabel(t, mode) : raw}`;
+  return jsxs('div', {
+    className: 'lm-memory-command', 'data-livingmemory-command': true, 'data-error': outcome?.kind === 'error',
+    children: [jsx(MemoryIcon, {}), jsx('span', { children: text })],
+  });
+}
+
+function SessionModeControl(props: any): any {
+  const t: Translate = props.t;
+  const sessionId = String(props.sessionId ?? '');
+  const projection = props.useProjection(SESSION_MODE_PROJECTION_KEY);
+  const projectedMode = clientSessionMode(projection?.mode) ?? 'enabled';
+  const [local, setLocal] = useState<{ sessionId: string; mode: ClientSessionMode } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [errorText, setErrorText] = useState('');
+  const rootRef = useRef<any>(null);
+  const busyRef = useRef(false);
+  const requestRef = useRef(0);
+  const previousProjection = useRef(projection);
+  const mode = local?.sessionId === sessionId ? local.mode : projectedMode;
+
+  useEffect(() => {
+    requestRef.current += 1;
+    busyRef.current = false;
+    setBusy(false);
+    setLocal(null);
+    setMenuOpen(false);
+    setErrorText('');
+  }, [sessionId]);
+
+  // 会话里的斜杠命令也可改变模式；任何新投影都优先于按钮的本地确认值。
+  useEffect(() => {
+    if (projection === previousProjection.current) return;
+    previousProjection.current = projection;
+    setLocal(null);
+  }, [projection]);
+
+  useEffect(() => {
+    // 投影已经确认按钮目标后，不再让本地值参与后续渲染。
+    if (local && projectedMode === local.mode) setLocal(null);
+  }, [projectedMode, local]);
+
+  useEffect(() => {
+    if (!menuOpen || typeof document === 'undefined') return;
+    const onPointer = (event: any) => {
+      if (rootRef.current && !rootRef.current.contains(event.target)) setMenuOpen(false);
+    };
+    const onKey = (event: any) => { if (event.key === 'Escape') setMenuOpen(false); };
+    document.addEventListener('pointerdown', onPointer, true);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer, true);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, [menuOpen]);
+
+  const changeMode = async (nextMode: ClientSessionMode): Promise<void> => {
+    if (!sessionId || busyRef.current) return;
+    const targetSessionId = sessionId;
+    const requestId = ++requestRef.current;
+    busyRef.current = true;
+    setBusy(true);
+    setErrorText('');
+    setMenuOpen(false);
+    try {
+      const response = await props.executeMode(targetSessionId, nextMode);
+      if (response?.ok !== true || !response.value || response.value.result?.kind !== 'success') {
+        throw new Error(response?.error?.message || 'livingmemory command failed');
+      }
+      if (requestRef.current === requestId) setLocal({ sessionId: targetSessionId, mode: nextMode });
+    } catch {
+      if (requestRef.current === requestId) {
+        setErrorText(t('sessionFailed'));
+        setMenuOpen(true);
+      }
+    } finally {
+      if (requestRef.current === requestId) {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    }
+  };
+
+  const disabled = !sessionId || busy;
+  const options: ReadonlyArray<{ mode: ClientSessionMode; label: string; hint: string }> = [
+    { mode: 'enabled', label: t('sessionEnabled'), hint: t('sessionEnabledHint') },
+    { mode: 'inject-only', label: t('sessionInjectOnly'), hint: t('sessionInjectOnlyHint') },
+    { mode: 'disabled', label: t('sessionDisabled'), hint: t('sessionDisabledHint') },
+  ];
+
+  return jsxs('div', {
+    ref: rootRef, className: 'lm-session', 'data-livingmemory-session': mode,
+    children: [
+      jsx('style', { children: SESSION_CONTROL_CSS }),
+      jsxs('div', {
+        className: 'lm-session-pill', 'data-mode': mode, 'data-busy': busy,
+        children: [
+          jsxs('button', {
+            type: 'button', className: 'lm-session-toggle', role: 'switch',
+            'data-livingmemory-toggle': mode,
+            'aria-checked': mode !== 'disabled', 'aria-busy': busy,
+            'aria-label': `${t('sessionControl')}：${sessionModeLabel(t, mode)}`,
+            disabled,
+            title: `${t('sessionToggleTitle')} · ${sessionModeLabel(t, mode)}`,
+            onClick: () => { void changeMode(mode === 'disabled' ? 'enabled' : 'disabled'); },
+            children: [
+              jsx(MemoryIcon, {}),
+              jsx('span', { children: t('sessionControl') }),
+              mode === 'inject-only' ? jsx('span', { className: 'lm-session-current', children: t('sessionInjectOnly') }) : null,
+            ],
+          }),
+          jsx('button', {
+            type: 'button', className: 'lm-session-chevron',
+            'data-livingmemory-mode-menu': true,
+            'aria-expanded': menuOpen, 'aria-label': t('sessionMenu'),
+            disabled,
+            onClick: () => setMenuOpen((open: boolean) => !open),
+            children: jsx('svg', {
+              viewBox: '0 0 16 16', 'aria-hidden': true, focusable: false,
+              children: jsx('path', { d: 'M4 10l4-4 4 4' }),
+            }),
+          }),
+        ],
+      }),
+      menuOpen ? jsxs('div', {
+        className: 'lm-session-menu', role: 'group', 'aria-label': t('sessionMenu'),
+        children: [
+          ...options.map((option) => jsxs('button', {
+            type: 'button', className: 'lm-session-item',
+            'data-livingmemory-mode': option.mode, 'aria-pressed': mode === option.mode,
+            disabled,
+            onClick: () => { void changeMode(option.mode); },
+            children: [
+              jsx('span', { className: 'lm-session-check', 'aria-hidden': true, children: mode === option.mode ? '✓' : '' }),
+              jsxs('span', {
+                children: [
+                  jsx('span', { className: 'lm-session-item-title', children: option.label }),
+                  jsx('span', { className: 'lm-session-item-hint', children: option.hint }),
+                ],
+              }),
+            ],
+          }, option.mode)),
+          errorText ? jsx('div', { className: 'lm-session-error', role: 'status', children: errorText }) : null,
+          jsx('div', { className: 'lm-session-footer', children: t('sessionScopeHint') }),
+        ],
+      }) : null,
+    ],
+  });
+}
+
 /* ─────────────────────────── 看板面板 ─────────────────────────── */
 
 /**
@@ -1587,6 +1842,7 @@ export const inject: any = [
   'remote.llm',
   'remote.credentials',
   'remote.session',
+  'remote.commands',
 ];
 
 /**
@@ -1622,6 +1878,8 @@ export function apply(ctx: ClientContext): void {
   const loadCatalog = (): Promise<RemoteResult<ModelCatalog>> => ctx.remote.session.modelCatalog();
   const mutateSettings = (ops: readonly PathOp[]): Promise<any> => (ctx.remote as any).settings.mutate(SECTION_ID, ops, undefined);
   const describeSecrets = (refs: readonly string[]): Promise<Record<string, SecretState>> => describeRefs(ctx, refs);
+  const executeMode = (sessionId: string, mode: ClientSessionMode): Promise<RemoteResult<CommandExecution>> =>
+    ctx.remote.commands.execute(sessionId, `/${SESSION_MODE_COMMAND} ${mode}`, []);
 
   // 2) 设置页：设置 → 记忆。
   ctx.slots.inject('settings.section', () =>
@@ -1645,7 +1903,27 @@ export function apply(ctx: ClientContext): void {
       SettingsPage,
     ));
 
-  // 3) 会话右侧「记忆」标签；dashboard=false 时不注册。
+  // 3) 输入框左下的会话三态控件；与看板开关无关，始终可用。
+  ctx.slots.inject('conversation.input.left', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.left',
+        id: SESSION_CONTROL_ID,
+        order: 21,
+        locale: LOCALE_NS,
+        inject: () => ({ executeMode }),
+      },
+      SessionModeControl,
+    ));
+
+  // 内部斜杠命令的状态行：不展示原始 mode token，跟随 Client 当前语言。
+  ctx.slots.inject('conversation.chat.commandview', () =>
+    ctx.slots.register(
+      { name: 'conversation.chat.commandview', key: SESSION_MODE_COMMAND, locale: LOCALE_NS },
+      MemoryCommandRow,
+    ));
+
+  // 4) 会话右侧「记忆」标签；dashboard=false 时不注册。
   ctx.slots.inject('conversation.view', () => {
     let unregister: (() => void) | undefined;
     const sync = (): void => {

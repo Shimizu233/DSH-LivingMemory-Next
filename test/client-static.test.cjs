@@ -51,6 +51,7 @@ const HOST_MODULES = {
     useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
     useEffect: () => {},
     useCallback: (fn) => fn,
+    useRef: (initial) => ({ current: initial }),
   },
 };
 
@@ -112,6 +113,7 @@ test('entry exports inject + apply', () => {
     'remote.llm',
     'remote.credentials',
     'remote.session',
+    'remote.commands',
   ]) {
     assert.ok(exports.inject.includes(service), `inject must declare "${service}"`);
   }
@@ -139,6 +141,18 @@ test('conversation.view registration is present', () => {
   const source = readClient();
   assert.match(source, /['"]conversation\.view['"]/, 'conversation.view must be registered');
   assert.match(source, /BOARD_VIEW_ID = 'livingmemory-board'/, 'conversation view id must be "livingmemory-board"');
+});
+
+test('session control exposes three modes with keyboard-friendly group semantics', () => {
+  const source = fs.readFileSync(SOURCE_FILE, 'utf8');
+  assert.match(source, /sessionControl:\s*'记忆注入'/);
+  assert.match(source, /sessionInjectOnly:\s*'仅注入'/);
+  assert.match(source, /sessionDisabled:\s*'禁用'/);
+  assert.match(source, /role:\s*'switch'/);
+  assert.match(source, /role:\s*'group'/);
+  assert.match(source, /'aria-pressed':\s*mode === option\.mode/);
+  assert.match(source, /'data-livingmemory-session':\s*mode/);
+  assert.doesNotMatch(source, /role:\s*'menuitemradio'/, 'plain buttons in a group keep Tab navigation valid');
 });
 
 test('locale baseline registers zh and en', () => {
@@ -304,6 +318,7 @@ function fakeContext(sectionValue) {
     },
     remote: {
       session: { modelCatalog: async () => ({ ok: true, value: { groups: [] } }) },
+      commands: { execute: async () => ({ ok: true, value: { result: { kind: 'success', text: 'livingmemory:enabled' } } }) },
       credentials: {
         describe: async () => ({ ok: true, value: {} }),
         set: async () => ({ ok: true, value: undefined }),
@@ -338,8 +353,10 @@ test('apply registers both slots against the real service faces', () => {
   // 表单句柄按 namespace 取。
   assert.deepEqual(calls.configFormsGet, ['livingmemory']);
 
-  // 两个槽位都注入了。
-  assert.deepEqual(calls.inject.sort(), ['conversation.view', 'settings.section']);
+  // 设置、会话控件、命令状态行和看板都注入了。
+  assert.deepEqual(calls.inject.sort(), [
+    'conversation.chat.commandview', 'conversation.input.left', 'conversation.view', 'settings.section',
+  ]);
 
   const section = calls.register.find(entry => entry.options.name === 'settings.section');
   assert.ok(section !== undefined, 'settings.section must be registered');
@@ -352,6 +369,13 @@ test('apply registers both slots against the real service faces', () => {
   assert.ok(view !== undefined, 'conversation.view must be registered');
   assert.equal(view.options.id, 'livingmemory-board');
   assert.equal(view.options.order, 60);
+
+  const control = calls.register.find(entry => entry.options.name === 'conversation.input.left');
+  assert.ok(control !== undefined, 'the per-session memory control must be registered');
+  assert.equal(control.options.id, 'livingmemory-session-mode');
+  assert.equal(control.options.order, 21);
+  assert.ok(calls.register.some(entry => entry.options.name === 'conversation.chat.commandview'
+    && entry.options.key === 'livingmemory'));
 });
 
 test('apply skips the conversation view when dashboard=false', () => {
@@ -362,6 +386,8 @@ test('apply skips the conversation view when dashboard=false', () => {
   assert.equal(view, undefined, 'dashboard=false must not register the conversation view');
   // 设置页仍然在（关看板不影响配置入口）。
   assert.ok(calls.register.some(entry => entry.options.name === 'settings.section'));
+  assert.ok(calls.register.some(entry => entry.options.name === 'conversation.input.left'),
+    'dashboard=false must not remove the per-session memory control');
 });
 
 test('apply adds and removes the conversation view as dashboard toggles', () => {

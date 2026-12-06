@@ -35,6 +35,7 @@ const {
 } = require('./src/inject');
 const { toFtsQuery, tokenizeQuery, tokenizeForIndex } = require('./src/jieba');
 const atom = require('./src/atom');
+const sessionModes = require('./src/session-mode');
 
 const name = 'dsh-livingmemory-next';
 
@@ -313,6 +314,144 @@ function apply(ctx: any, rawConfig: any = {}) {
 
   const splitSession = (session: any) => session?.id ?? session?.sessionId ?? null;
 
+  // ── 会话级三态（真相为当前会话日志中的 /livingmemory 命令）────────────
+  const modeBySession = new Map<string, import('./src/session-mode').SessionMode>();
+  const agentsBySession = new Map<string, Set<any>>();
+  const agentToolRestrictions = new Map<any, { key: string; dispose: any }>();
+
+  /** 读取当前会话模式；首次接触旧会话时从其自有日志折叠一次。 */
+  function sessionModeFor(session: any): import('./src/session-mode').SessionMode {
+    const sid = splitSession(session);
+    if (!sid) return sessionModes.DEFAULT_SESSION_MODE;
+    const cached = modeBySession.get(sid);
+    if (cached) return cached;
+    let events: readonly any[] = [];
+    try {
+      if (typeof session?.ownEvents === 'function') events = session.ownEvents();
+      else if (typeof session?.snapshotEvents === 'function') events = session.snapshotEvents();
+    } catch { /* 新会话或日志尚未就绪时沿用默认 */ }
+    const mode = sessionModes.sessionModeFromEvents(events);
+    modeBySession.set(sid, mode);
+    return mode;
+  }
+
+  /** 启动补跑只有 sid：优先读 live Session，缺失时读磁盘日志。 */
+  function sessionModeForId(rawSid: any): import('./src/session-mode').SessionMode {
+    const sid = String(rawSid || '');
+    if (!sid) return sessionModes.DEFAULT_SESSION_MODE;
+    const cached = modeBySession.get(sid);
+    if (cached) return cached;
+    try {
+      const live = sessionsSvc?.get?.(sid);
+      if (live) return sessionModeFor(live);
+    } catch { /* 尝试日志兜底 */ }
+    try {
+      const sl = mod('sessionlog');
+      if (modOk(sl) && typeof sl.readLastSessionMode === 'function') {
+        return sl.readLastSessionMode(sid) || sessionModes.DEFAULT_SESSION_MODE;
+      }
+    } catch { /* 无历史日志即默认 */ }
+    return sessionModes.DEFAULT_SESSION_MODE;
+  }
+
+  /** 只收窄当前 agent 的工具集；模式恢复后释放 restriction，不动插件注册。 */
+  function syncAgentTools(agent: any, force = false) {
+    if (!agent) return;
+    const sid = splitSession(agent?.session);
+    const mode = sessionModeFor(agent?.session);
+    const deny = mode === 'disabled' ? ['memory', 'memory_write'] : mode === 'inject-only' ? ['memory_write'] : [];
+    const key = deny.join(',');
+    const previous = agentToolRestrictions.get(agent);
+    if (!force && previous?.key === key) return;
+    if (previous) {
+      try { previous.dispose?.(); } catch { /* ignore */ }
+      agentToolRestrictions.delete(agent);
+    }
+    if (!deny.length) return;
+    let dispose: any = null;
+    try {
+      if (typeof agent?.ctx?.inject === 'function') {
+        // 等 agent 树上的 tools 就绪；fiber 卸载时由注入上下文回收，resume 时再重建。
+        const fork = agent.ctx.inject(['tools'], (scoped: any) => scoped.tools.restrict({ deny }));
+        dispose = () => fork?.dispose?.();
+      } else if (typeof agent?.ctx?.tools?.restrict === 'function') {
+        dispose = agent.ctx.tools.restrict({ deny });
+      }
+    } catch (e: any) {
+      log.warn(`[livingmemory] 会话工具限制失败 session=${sid || '?'}: ${e?.message || e}`);
+    }
+    agentToolRestrictions.set(agent, { key, dispose });
+  }
+
+  function trackAgent(agent: any) {
+    const sid = splitSession(agent?.session);
+    if (!sid) return;
+    let set = agentsBySession.get(sid);
+    if (!set) { set = new Set(); agentsBySession.set(sid, set); }
+    set.add(agent);
+  }
+
+  function syncSessionAgents(sid: any) {
+    for (const agent of agentsBySession.get(String(sid || '')) || []) syncAgentTools(agent);
+  }
+
+  // 独立于 capture：仅注入/禁用也必须持续跟踪模式命令，才能重新启用。
+  if (typeof ctx.on === 'function') {
+    ctx.on('session/event', (session: any, event: any) => {
+      if (event?.type !== 'command/run' || event?.data?.name !== sessionModes.SESSION_MODE_COMMAND) return;
+      const parsed = sessionModes.parseSessionModeCommand(event?.data?.args);
+      if (parsed.kind !== 'set') return;
+      const sid = splitSession(session);
+      if (!sid) return;
+      modeBySession.set(sid, parsed.mode);
+      syncSessionAgents(sid);
+    }, { prepend: true });
+    ctx.on('agent/disposed', (payload: any) => {
+      const agent = payload?.agent ?? payload;
+      const sid = splitSession(agent?.session);
+      const set = agentsBySession.get(sid);
+      set?.delete(agent);
+      if (set?.size === 0) agentsBySession.delete(sid);
+      const restriction = agentToolRestrictions.get(agent);
+      try { restriction?.dispose?.(); } catch { /* ignore */ }
+      agentToolRestrictions.delete(agent);
+    }, { global: true });
+  }
+
+  optionalInject(['commands'], (c: any) => {
+    c.effect(() => c.commands.register({
+      definitionId: name,
+      name: sessionModes.SESSION_MODE_COMMAND,
+      description: 'Set LivingMemory mode for this conversation',
+      input: { hint: '[on|inject|off]' },
+      handler: ({ agent, rawInput }: any) => {
+        const session = agent?.session;
+        const sid = splitSession(session);
+        if (!sid) return { kind: 'error', text: 'livingmemory:error:no-session' };
+        trackAgent(agent);
+        const parsed = sessionModes.parseSessionModeCommand(rawInput);
+        if (parsed.kind === 'invalid') return { kind: 'error', text: 'livingmemory:error:usage' };
+        const mode = parsed.kind === 'set' ? parsed.mode : sessionModeFor(session);
+        if (parsed.kind === 'set') {
+          // command/run 在 handler 前已写入日志；这里同步缓存，保证下一次调用立刻生效。
+          modeBySession.set(sid, mode);
+          syncSessionAgents(sid);
+        }
+        return { kind: 'success', text: `livingmemory:${mode}` };
+      },
+    }));
+  }, 'commands');
+
+  optionalInject(['sessionProjections'], (c: any) => {
+    try {
+      // 注册归属于这个注入上下文，卸载时由宿主释放；Promise 只负责暴露注册失败。
+      const pending = c.sessionProjections.register(sessionModes.createSessionModeProjection());
+      Promise.resolve(pending).catch((e: any) => log.warn(`[livingmemory] 会话模式投影注册失败: ${e?.message || e}`));
+    } catch (e: any) {
+      log.warn(`[livingmemory] 会话模式投影不可用: ${e?.message || e}`);
+    }
+  }, 'sessionProjections');
+
   /** 读看板保存的提示词覆盖（键与 src/api.js 的 META_PROMPTS_KEY 一致）。 */
   function readPromptOverrides(handleDb: any) {
     try {
@@ -350,6 +489,7 @@ function apply(ctx: any, rawConfig: any = {}) {
         credentials: { resolve: async (ref: any) => (credentialsSvc ? credentialsSvc.resolve(ref) : undefined) },
         llmService: () => llmSvc,
         routeResolver: (sid: any) => resolveSessionRoute(sid),
+        canWrite: (sid: any) => sessionModeForId(sid) === 'enabled',
         diag: (info: any) => appendExtractLog(cfg.dataDir, info),
       });
     } catch (e: any) {
@@ -490,7 +630,7 @@ function apply(ctx: any, rawConfig: any = {}) {
   }
 
   // ── 工具定义（在 agent 作用域注册）────────────────────────
-  function buildToolDefinitions() {
+  function buildToolDefinitions(agent: any) {
     return [
       {
         name: 'memory',
@@ -526,13 +666,18 @@ function apply(ctx: any, rawConfig: any = {}) {
         // 所有分支的结果统一过一遍 toolSafeValue：避免任何分支把二进制/BigInt 交给 DSH。
         execute: async (args: any) => toolSafeValue(await (async () => {
           const action = String(args?.action || 'search');
+          const mode = sessionModeFor(agent?.session);
+          if (mode === 'disabled') return { ok: false, action, text: '当前会话已完全禁用记忆功能' };
+          if (action === 'forget' && mode !== 'enabled') {
+            return { ok: false, action, text: '当前会话为仅注入模式，不能修改记忆' };
+          }
           const limit = Math.min(50, Math.max(1, Number(args?.limit ?? refreshConfig().recallTopK) || 10));
           if (action === 'search') {
             const q = String(args?.query || '').trim();
             if (!q) return { ok: false, action, text: 'query 不能为空' };
             const { hits } = await searchMemory(q, null, limit);
             const recallForAccess = mod('recall');
-            if (modOk(recallForAccess) && typeof recallForAccess.recordAccess === 'function') {
+            if (mode === 'enabled' && modOk(recallForAccess) && typeof recallForAccess.recordAccess === 'function') {
               try { recallForAccess.recordAccess(db, hits.map((h: any) => h.id)); } catch { /* 强化失败不影响显式检索 */ }
             }
             const block = formatRecallBlock(hits, { tokenBudget: 2000 });
@@ -594,13 +739,18 @@ function apply(ctx: any, rawConfig: any = {}) {
           },
           render: (_a: any, v: any) => [{ type: 'text', text: String(v?.text ?? '') }],
         },
-        execute: async (args: any) => toolSafeValue(await writeMemory({
-          content: String(args?.content || '').trim(),
-          atomType: args?.type,
-          importance: args?.importance,
-          entities: args?.entities,
-          sessionId: args?.session_id,
-        })),
+        execute: async (args: any) => {
+          if (sessionModeFor(agent?.session) !== 'enabled') {
+            return toolSafeValue({ ok: false, text: '当前会话不允许写入记忆；请选择“启用”模式' });
+          }
+          return toolSafeValue(await writeMemory({
+            content: String(args?.content || '').trim(),
+            atomType: args?.type,
+            importance: args?.importance,
+            entities: args?.entities,
+            sessionId: args?.session_id,
+          }));
+        },
       },
     ];
   }
@@ -611,6 +761,7 @@ function apply(ctx: any, rawConfig: any = {}) {
       try {
         const actx = agent?.ctx;
         if (!actx || !actx.tools || typeof actx.tools.register !== 'function') { log.warn('[livingmemory] agent.ctx.tools 不可用，跳过工具注册'); return; }
+        trackAgent(agent);
         // 同一个 agent 可能被 created 多次（resume/HMR）；重复注册会让「请求头里同名工具」出现多条，
         // 自动审查（auto-review）按名字取 schema 时会判 ambiguous。这里先查已存在再注册。
         const existing = (name: any) => {
@@ -630,7 +781,7 @@ function apply(ctx: any, rawConfig: any = {}) {
         }
         const disposers: any = [];
         const registered: any = [];
-        for (const def of buildToolDefinitions()) {
+        for (const def of buildToolDefinitions(agent)) {
           if (existing(def.name)) { registered.push(def.name + '(已存在,跳过)'); continue; }
           try {
             const dispose = actx.tools.register(def);
@@ -646,6 +797,7 @@ function apply(ctx: any, rawConfig: any = {}) {
           const names = Array.isArray(schemas) ? schemas.map((x: any) => x && x.name) : [];
           appendToolsLog(cfg.dataDir, { ev: 'agent-created', sid: splitSession(agent?.session) ?? null, registered, total: names.length, dupMemory: names.filter((n: any) => n === 'memory').length, dupWrite: names.filter((n: any) => n === 'memory_write').length });
         } catch { /* 诊断失败忽略 */ }
+        syncAgentTools(agent, true);
         if (!disposers.length) return;
         const disposeAll = actx.effect(() => () => {
           for (const d of disposers) { try { d(); } catch { /* ignore */ } }
@@ -661,6 +813,9 @@ function apply(ctx: any, rawConfig: any = {}) {
       ctx.effect(() => () => {
         for (const dispose of agentToolDisposers.values()) { try { dispose(); } catch { /* ignore */ } }
         agentToolDisposers.clear();
+        for (const entry of agentToolRestrictions.values()) { try { entry.dispose?.(); } catch { /* ignore */ } }
+        agentToolRestrictions.clear();
+        agentsBySession.clear();
       });
     }
   }
@@ -677,13 +832,25 @@ function apply(ctx: any, rawConfig: any = {}) {
         const stopSection = sp.section({
           name: 'livingmemory',
           order: 900,
-          text: [
-            '## 长期记忆（LivingMemory）',
-            '- 记忆由本机 SQLite 保存，跨会话有效；自动召回块出现在消息流里，标记为 <RAG-Faiss-Memory>。',
-            '- 召回块可能过时或有误：与当前对话冲突时，以当前对话为准。',
-            '- 需要查历史决策/偏好/约定时主动调用 memory 工具（action=search 或 timeline）。',
-            '- 值得长期保留的事实、偏好、约定、计划，用 memory_write 写入。',
-          ].join('\n'),
+          text: (context: any) => {
+            const mode = sessionModeFor(context?.session);
+            if (mode === 'disabled') return '';
+            if (mode === 'inject-only') {
+              return [
+                '## 长期记忆（LivingMemory · 仅注入）',
+                '- 本会话只允许检索、读取与自动注入已有记忆。',
+                '- 不要调用 memory_write，也不要用 memory 的 forget 修改记忆；本会话不会采集或自动提取。',
+                '- 召回块可能过时或有误：与当前对话冲突时，以当前对话为准。',
+              ].join('\n');
+            }
+            return [
+              '## 长期记忆（LivingMemory）',
+              '- 记忆由本机 SQLite 保存，跨会话有效；自动召回块出现在消息流里，标记为 <RAG-Faiss-Memory>。',
+              '- 召回块可能过时或有误：与当前对话冲突时，以当前对话为准。',
+              '- 需要查历史决策/偏好/约定时主动调用 memory 工具（action=search 或 timeline）。',
+              '- 值得长期保留的事实、偏好、约定、计划，用 memory_write 写入。',
+            ].join('\n');
+          },
         });
         if (typeof stopSection === 'function') c.effect(() => stopSection);
       } catch (e: any) {
@@ -699,13 +866,16 @@ function apply(ctx: any, rawConfig: any = {}) {
       const decision = await next();
       if (!decision || decision.kind !== 'enter') return decision;
       if (payload?.signal?.aborted === true) return decision;
+      const sid = splitSession(payload?.agent?.session);
+      if (!sessionModes.sessionModeCapabilities(sessionModeFor(payload?.agent?.session)).inject) return decision;
       try {
         const inputs = pickUserInputs(decision.messages);
         if (!inputs.length) return decision;
-        const sid = splitSession(payload?.agent?.session);
         const query = inputs.join('\n').slice(0, 2000);
         const started = Date.now();
         const res = await searchMemory(query, sid, cfg.recallTopK);
+        // 检索可能跨网络等待；若等待期间切到禁用，不再记录或注入本次结果。
+        if (sessionModeFor(payload?.agent?.session) === 'disabled') return decision;
         const recent = sid ? ledger.recentIds(sid) : new Set();
         const hits = (res.hits || []).filter((h: any) => h.id && !recent.has(h.id));
         const block = formatRecallBlock(hits, { tokenBudget: cfg.recallTokenBudget, nowSec: Date.now() / 1000 });
@@ -743,6 +913,7 @@ function apply(ctx: any, rawConfig: any = {}) {
 
     kickExtract = (sid: any, { force = false, reason = 'threshold' }: any = {}) => {
       refreshConfig();
+      if (sessionModeForId(sid) !== 'enabled') return;
       const ex = getExtractor();
       if (!ex || !sid || extractRunning.has(sid)) return;
       if (extractRunning.size >= maxConcurrent) {
@@ -762,7 +933,9 @@ function apply(ctx: any, rawConfig: any = {}) {
         settled = true;
         extractRunning.delete(sid);
         appendExtractLog(cfg.dataDir, { ...record, sid, reason, ms: Date.now() - startedAt });
-        const queued = extractWaiting.shift();
+        let queued = extractWaiting.shift();
+        // 切换模式时已排队但未开始的任务直接放弃，且不能卡住其他会话的队列。
+        while (queued && sessionModeForId(queued.sid) !== 'enabled') queued = extractWaiting.shift();
         if (queued) setTimeout(() => { kickExtract(queued.sid, { force: queued.force, reason: queued.reason }); }, 0);
       };
       const watchdog = setTimeout(() => {
@@ -786,6 +959,7 @@ function apply(ctx: any, rawConfig: any = {}) {
         if (!sid || !event) return;
         try {
           // 记录这个会话当前实际在用的模型路由（llmRoute='session' 时要复用它）。
+          // 这只是内存元数据，不写记忆；只读/禁用也应跟随最新的会话模型。
           if (event.type === 'request/header') {
             const rc = event.data?.header?.config;
             if (rc && rc.provider && rc.model) {
@@ -793,6 +967,7 @@ function apply(ctx: any, rawConfig: any = {}) {
             }
             return;
           }
+          if (sessionModeFor(session) !== 'enabled') return;
           if (event.type === 'user/message') {
             const msg = event.data;
             const text = textOf(msg);
@@ -829,8 +1004,8 @@ function apply(ctx: any, rawConfig: any = {}) {
     try {
       ctx.on('session/end', (session: any) => {
         const sid = splitSession(session);
-        const ex = getExtractor();
-        if (sid && ex) Promise.resolve().then(() => ex.run(sid, { force: true })).catch(() => {});
+        if (sessionModeFor(session) !== 'enabled') return;
+        if (sid && typeof kickExtract === 'function') kickExtract(sid, { force: true, reason: 'session-end' });
       });
     } catch { /* ignore */ }
   }
