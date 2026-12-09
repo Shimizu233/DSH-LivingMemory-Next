@@ -2137,7 +2137,8 @@ function buildHandlers(): Record<string, (...args: any[]) => any> {
     deleteMemory(ctx: any) {
       const id = resolveMemoryId(ctx);
       readMemoryOr404(ctx.conn, id);
-      removeMemories(ctx.conn, [id]);
+      const { deleted } = removeMemories(ctx.conn, [id]);
+      if (deleted !== 1) throw new HttpError(500, '记忆删除失败，事务已回滚');
       return { deleted_count: 1, deleted_ids: [id], failed_count: 0, failed_ids: [] as any[], message: '记忆已删除' };
     },
 
@@ -2654,15 +2655,14 @@ function removeMemories(conn: any, rawIds: any) {
       continue;
     }
     try {
-      const entryIds = conn.prepare('SELECT id FROM graph_entries WHERE source_memory_id = ?').all(id)
-        .map((row: any) => Number(row.id));
-      if (entryIds.length) {
-        const marks = entryIds.map(() => '?').join(',');
-        conn.prepare(`DELETE FROM graph_entry_nodes WHERE entry_id IN (${marks})`).run(...entryIds);
-        conn.prepare(`DELETE FROM graph_entries WHERE id IN (${marks})`).run(...entryIds);
+      if (!graphModule || typeof graphModule.deleteMemoryGraph !== 'function') {
+        throw new Error('图谱删除保护不可用');
       }
-      conn.prepare('DELETE FROM graph_edges WHERE source_memory_id = ?').run(id);
-      dbm.deleteMemory(conn, id);
+      // 不在这里另写一套清图 SQL：统一走会保留历史共享边、同步清 FTS 的事务路径。
+      dbm.transaction(conn, () => {
+        graphModule.deleteMemoryGraph(conn, id);
+        dbm.deleteMemory(conn, id);
+      });
       deleted += 1;
     } catch {
       failedIds.push(rawId);

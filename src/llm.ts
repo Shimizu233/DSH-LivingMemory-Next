@@ -234,11 +234,67 @@ async function chatJson(opts: any) {
   return { value: parseJsonLoose(content), content, usage };
 }
 
+/**
+ * 只修复 JSON 字符串里的非法反斜杠转义。
+ *
+ * 模型常把 Windows 路径 `C:\Models` 或 Markdown `\*bold\*` 原样塞进 JSON；
+ * 这里给非法转义补一个反斜杠，合法的 \" \\ \/ \b \f \n \r \t 与四位十六进制
+ * \uXXXX 完全保持原样。不会修补未转义引号，避免把截断残片误当成完整记忆。
+ * 对应上游 2.16.2 #526。
+ */
+function repairJsonEscapes(text: any) {
+  const source = String(text || '');
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (!inString) {
+      out += ch;
+      if (ch === '"') inString = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = false;
+      out += ch;
+      continue;
+    }
+    if (ch !== '\\') {
+      out += ch;
+      continue;
+    }
+
+    const next = source[i + 1];
+    if (next === undefined) {
+      // 末尾孤立反斜杠也按字面量保留；后续 JSON.parse 仍会拒绝其它截断。
+      out += '\\\\';
+      continue;
+    }
+    const valid = next === 'u'
+      ? /^[0-9A-Fa-f]{4}$/.test(source.slice(i + 2, i + 6))
+      : '"\\/bfnrt'.includes(next);
+    out += valid ? ch + next : '\\\\' + next;
+    i++;
+  }
+  return out;
+}
+
+/** 先按原样解析；仅在失败且转义确实发生变化时尝试修复副本。 */
+function parseJsonWithEscapeRepair(text: any) {
+  const source = String(text || '');
+  try {
+    return JSON.parse(source);
+  } catch (error) {
+    const repaired = repairJsonEscapes(source);
+    if (repaired === source) throw error;
+    return JSON.parse(repaired);
+  }
+}
+
 function parseJsonLoose(text: any) {
   const s = String(text || '').trim();
   const fenced = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const body = fenced ? fenced[1] : s;
-  try { return JSON.parse(body); } catch { /* continue */ }
+  try { return parseJsonWithEscapeRepair(body); } catch { /* continue */ }
   const start = body.search(/[[{]/);
   if (start < 0) throw new LlmError('模型输出不含 JSON', { code: 'no_json', body: body.slice(0, 400) });
   const open = body[start];
@@ -260,7 +316,7 @@ function parseJsonLoose(text: any) {
       depth--;
       if (depth === 0) {
         const slice = body.slice(start, i + 1);
-        try { return JSON.parse(slice); } catch { break; }
+        try { return parseJsonWithEscapeRepair(slice); } catch { break; }
       }
     }
   }

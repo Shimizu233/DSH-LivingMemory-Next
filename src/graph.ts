@@ -585,12 +585,88 @@ function removeMemoryRows(db: any, memoryIds: any) {
     }
 
     // 4) 边
+    preserveSharedEdges(db, batch);
     deletedEdges += Number(
       db.prepare(`DELETE FROM graph_edges WHERE source_memory_id IN (${placeholders})`).run(...batch).changes || 0,
     );
   }
 
   return { entryIds, vectorDocIds, candidateNodeIds, deletedEdges };
+}
+
+/**
+ * 给旧版本留下的跨记忆共享边补齐独立所有权。
+ *
+ * graph_entries.edge_id → graph_edges.id 是 ON DELETE CASCADE。历史实现曾把同一
+ * 语义边跨记忆合并，直接删除属主边会把其他记忆的条目一起带走。当前 addEdge 已
+ * 按 source_memory_id 隔离新写入，但旧库仍可能携带这种错属引用，所以删除前必须
+ * 把幸存条目重挂到各自记忆的边上。对应上游 2.16.2 #525。
+ *
+ * 旧边的 weight/confidence 可能混合了多个来源，不能整份复制；新边只从幸存条目
+ * 自己的 metadata 重建证据。已存在标准 edge_key 时原样复用，避免重复修复。
+ */
+function preserveSharedEdges(db: any, memoryIds: any) {
+  const ids: any = [...new Set(memoryIds.map(Number).filter(Number.isFinite))];
+  if (!ids.length) return;
+  const placeholders = ids.map(() => '?').join(',');
+  const rows = db.prepare(`SELECT
+      edge.id AS old_edge_id, entry.source_memory_id AS owner_id,
+      source.node_key AS source_key, target.node_key AS target_key,
+      edge.relation_type, edge.source_node_id, edge.target_node_id,
+      entry.metadata AS entry_metadata
+    FROM graph_edges AS edge
+    JOIN graph_entries AS entry ON entry.edge_id = edge.id
+    LEFT JOIN graph_nodes AS source ON source.id = edge.source_node_id
+    LEFT JOIN graph_nodes AS target ON target.id = edge.target_node_id
+    WHERE edge.source_memory_id IN (${placeholders})
+    ORDER BY entry.id`).all(...ids);
+  const moving = new Set(ids);
+  const moved = new Set();
+
+  for (const row of rows) {
+    const oldEdgeId = Number(row.old_edge_id);
+    const ownerId = Number(row.owner_id);
+    // 正常调用时本批条目已经删完；保留这个条件让辅助函数自身也不误搬待删数据。
+    if (moving.has(ownerId)) continue;
+    const moveKey = `${oldEdgeId}:${ownerId}`;
+    if (moved.has(moveKey)) continue;
+    moved.add(moveKey);
+
+    const sourceKey = String(row.source_key || '');
+    const targetKey = String(row.target_key || '');
+    const relationType = String(row.relation_type || 'related_to');
+    if (!sourceKey || !targetKey) {
+      throw new Error(`无法保留历史共享边 ${oldEdgeId}：端点节点缺失`);
+    }
+    const metadata = jsonOf(row.entry_metadata, {});
+    const rawConfidence = Number(metadata.graph_confidence);
+    const confidence = Number.isFinite(rawConfidence) && rawConfidence >= 0 && rawConfidence <= 1
+      ? rawConfidence
+      : 0.8;
+    const summary = typeof metadata.canonical_summary === 'string' ? metadata.canonical_summary : '';
+    const edgeKey = `${sourceKey}|${relationType}|${targetKey}|${ownerId}`;
+
+    // 已经修复过的边不能被幸存条目的旧元数据覆盖。
+    const existing = db.prepare('SELECT id FROM graph_edges WHERE edge_key = ?').get(edgeKey);
+    const edgeId = existing
+      ? Number(existing.id)
+      : addEdge(db, {
+        edgeKey,
+        sourceNodeId: Number(row.source_node_id),
+        targetNodeId: Number(row.target_node_id),
+        relationType,
+        memoryId: ownerId,
+        weight: 1.0,
+        confidence,
+        status: 'active',
+        metadata: summary ? { summary } : {},
+      });
+    if (edgeId === null || edgeId === undefined) {
+      throw new Error(`无法为记忆 ${ownerId} 保留历史共享边 ${oldEdgeId}`);
+    }
+    db.prepare(`UPDATE graph_entries SET edge_id = ?
+      WHERE edge_id = ? AND source_memory_id = ?`).run(edgeId, oldEdgeId, ownerId);
+  }
 }
 
 /**

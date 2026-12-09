@@ -22,6 +22,7 @@ const { Readable } = require('node:stream');
 const test = require('node:test');
 
 const dbm = require('../dist/src/db');
+const graph = require('../dist/src/graph');
 const { resolveConfig } = require('../dist/src/config');
 const { tokenizeForIndex } = require('../dist/src/jieba');
 const api = require('../dist/src/api');
@@ -440,6 +441,74 @@ test('DELETE /api/memories/:id 删除记忆', async () => {
   const gone = await call(ws, 'GET', `${BASE}/api/memories/${memoryIds[2]}`);
   assert.equal(gone.status, 404);
   memoryIds = memoryIds.slice(0, 2);
+});
+
+test('批量删除也保护旧库里的跨记忆共享边', async () => {
+  const owner = seedMemory({ content: '历史共享边属主' });
+  const survivor = seedMemory({ content: '历史共享边幸存记忆' });
+  const sourceKey = `topic:legacy-api-${owner}`;
+  const targetKey = `fact:legacy-api-${survivor}`;
+  const sharedEdge = graph.linkNodes(dbHandle.db, {
+    memoryId: owner, sourceKey, targetKey, relationType: 'describes',
+  });
+  const now = graph.nowIso();
+  const entryId = Number(dbHandle.db.prepare(`INSERT INTO graph_entries(
+      entry_key, source_memory_id, session_id, entry_type, relation_type,
+      content, metadata, edge_id, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(
+    `legacy-api-entry-${survivor}`, survivor, 'sess-1', 'edge', 'describes',
+    'survivor entry', JSON.stringify({ graph_confidence: 0.6, canonical_summary: 'survivor' }),
+    sharedEdge, now, now,
+  ).lastInsertRowid);
+
+  const deleted = await call(ws, 'POST', `${BASE}/api/memories/batch-delete`, { memory_ids: [owner] });
+  assert.equal(deleted.status, 200);
+  assert.equal(deleted.json.data.deleted_count, 1);
+  const row = dbHandle.db.prepare(`SELECT entry.id, entry.source_memory_id, edge.source_memory_id AS edge_owner
+    FROM graph_entries entry JOIN graph_edges edge ON edge.id = entry.edge_id WHERE entry.id = ?`).get(entryId);
+  assert.ok(row, '看板删除不能级联删掉其他记忆的条目');
+  assert.equal(row.source_memory_id, survivor);
+  assert.equal(row.edge_owner, survivor);
+
+  // 清掉本条测试的幸存数据，避免影响后续统计与分页用例。
+  const cleanup = await call(ws, 'POST', `${BASE}/api/memories/batch-delete`, { memory_ids: [survivor] });
+  assert.equal(cleanup.status, 200);
+});
+
+test('单删失败不会误报成功，共享边保护也随之回滚', async () => {
+  const owner = seedMemory({ content: '删除回滚属主' });
+  const survivor = seedMemory({ content: '删除回滚幸存记忆' });
+  const sourceKey = `topic:rollback-api-${owner}`;
+  const targetKey = `fact:rollback-api-${survivor}`;
+  const sharedEdge = graph.linkNodes(dbHandle.db, {
+    memoryId: owner, sourceKey, targetKey, relationType: 'describes',
+  });
+  const now = graph.nowIso();
+  const entryId = Number(dbHandle.db.prepare(`INSERT INTO graph_entries(
+      entry_key, source_memory_id, session_id, entry_type, relation_type,
+      content, metadata, edge_id, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(
+    `rollback-api-entry-${survivor}`, survivor, 'sess-1', 'edge', 'describes',
+    'rollback survivor', JSON.stringify({ graph_confidence: 0.6, canonical_summary: 'rollback' }),
+    sharedEdge, now, now,
+  ).lastInsertRowid);
+  dbHandle.db.exec(`CREATE TRIGGER reject_api_edge_delete BEFORE DELETE ON graph_edges
+    WHEN OLD.id = ${Number(sharedEdge)} BEGIN SELECT RAISE(ABORT, 'reject api delete'); END`);
+
+  const failed = await call(ws, 'DELETE', `${BASE}/api/memories/${owner}`);
+  assert.equal(failed.status, 500);
+  assert.equal(failed.json.ok, false);
+  assert.ok(dbm.getMemory(dbHandle.db, owner), '失败的单删不能把属主记忆删掉');
+  assert.equal(
+    dbHandle.db.prepare('SELECT edge_id FROM graph_entries WHERE id = ?').get(entryId).edge_id,
+    sharedEdge,
+    '失败时幸存条目仍指向旧边，不能留下半修复状态',
+  );
+
+  dbHandle.db.exec('DROP TRIGGER reject_api_edge_delete');
+  const cleanup = await call(ws, 'POST', `${BASE}/api/memories/batch-delete`, { memory_ids: [owner, survivor] });
+  assert.equal(cleanup.status, 200);
+  assert.equal(cleanup.json.data.deleted_count, 2);
 });
 
 // ── 召回 / 图谱 ────────────────────────────────────────────
