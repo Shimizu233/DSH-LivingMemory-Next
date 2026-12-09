@@ -787,8 +787,7 @@ function apply(ctx: any, rawConfig: any = {}) {
   }
 
   /** 按 agent 注册工具：`tools` 是 agent 作用域服务，只能在 agent.ctx 上注册。 */
-  if (typeof ctx.on === 'function') {
-    ctx.on('agent/created', ({ agent }: any) => {
+  function registerAgentTools(agent: any, trigger: 'event' | 'sweep' = 'event') {
       try {
         const actx = agent?.ctx;
         if (!actx || !actx.tools || typeof actx.tools.register !== 'function') { log.warn('[livingmemory] agent.ctx.tools 不可用，跳过工具注册'); return; }
@@ -824,12 +823,20 @@ function apply(ctx: any, rawConfig: any = {}) {
           }
         }
         try {
-          const schemas = typeof actx.tools.schemas === 'function' ? actx.tools.schemas(agent) : [];
-          const names = Array.isArray(schemas) ? schemas.map((x: any) => x && x.name) : [];
-          appendToolsLog(cfg.dataDir, { ev: 'agent-created', sid: splitSession(agent?.session) ?? null, registered, total: names.length, dupMemory: names.filter((n: any) => n === 'memory').length, dupWrite: names.filter((n: any) => n === 'memory_write').length });
-        } catch { /* 诊断失败忽略 */ }
+          const definitions = typeof actx.tools.getAll === 'function' ? actx.tools.getAll(agent) : [];
+          const names = Array.isArray(definitions) ? definitions.map((x: any) => x && x.name) : [];
+          const memoryCount = names.filter((n: any) => n === 'memory').length;
+          const writeCount = names.filter((n: any) => n === 'memory_write').length;
+          appendToolsLog(cfg.dataDir, { ev: 'agent-created', trigger, sid: splitSession(agent?.session) ?? null, registered, total: names.length, dupMemory: Math.max(0, memoryCount - 1), dupWrite: Math.max(0, writeCount - 1) });
+        } catch (e: any) {
+          // 真实 tools.getAll 遇到同名冲突会抛错；不能把最关键的重复故障静默吞掉。
+          appendToolsLog(cfg.dataDir, { ev: 'diagnostic-error', trigger, sid: splitSession(agent?.session) ?? null, error: String(e?.message || e) });
+        }
         syncAgentTools(agent, true);
-        if (!disposers.length) return;
+        if (!disposers.length) {
+          appendToolsLog(cfg.dataDir, { ev: 'register-skip', trigger, sid: splitSession(agent?.session) ?? null, registered, reason: 'no-new-registration' });
+          return;
+        }
         const disposeAll = actx.effect(() => () => {
           for (const d of disposers) { try { d(); } catch { /* ignore */ } }
         });
@@ -838,7 +845,10 @@ function apply(ctx: any, rawConfig: any = {}) {
       } catch (e: any) {
         log.warn(`[livingmemory] agent 工具注册失败（已跳过）: ${e?.message || e}`);
       }
-    });
+  }
+
+  if (typeof ctx.on === 'function') {
+    ctx.on('agent/created', ({ agent }: any) => registerAgentTools(agent));
 
     if (typeof ctx.effect === 'function') {
       ctx.effect(() => () => {
@@ -850,6 +860,22 @@ function apply(ctx: any, rawConfig: any = {}) {
       });
     }
   }
+
+  /**
+   * 插件热重载不会重放 agent/created，但旧注册的 disposer 已随卸载执行。
+   * 每次重新激活都扫一遍当前存活 Agent；每次调用先释放本插件上一代注册，
+   * 再按需注册，事件与扫尾可安全重叠。
+   */
+  optionalInject(['agents'], (c: any) => {
+    try {
+      const agents = typeof c.agents?.list === 'function' ? c.agents.list() : [];
+      for (const agent of agents) registerAgentTools(agent, 'sweep');
+      appendToolsLog(cfg.dataDir, { ev: 'agents-reconciled', count: agents.length });
+    } catch (e: any) {
+      log.warn(`[livingmemory] 存活 Agent 工具扫尾失败: ${e?.message || e}`);
+      appendToolsLog(cfg.dataDir, { ev: 'agents-reconcile-error', error: String(e?.message || e) });
+    }
+  }, 'agents');
 
   // ── 系统提示（可选注入，不占用根 inject）────────────────────
   if (cfg.role === 'host') {

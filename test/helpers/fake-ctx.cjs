@@ -19,12 +19,15 @@ function makeFakeCtx(options = {}) {
     hasWebServer = true,
     hasCommands = true,
     hasSessionProjections = true,
+    hasAgents = true,
+    sharedAgents = null,
     loggerTag = 'fake',
   } = options;
 
   const reg = {
     tools: [], sections: [], events: [], routes: [], injections: [], commands: [], projections: [], restrictions: [], effects: [],
   };
+  const liveAgents = sharedAgents || [];
 
   const logger = {
     tag: loggerTag,
@@ -83,6 +86,12 @@ function makeFakeCtx(options = {}) {
           },
         };
       }
+      if (dep === 'agents' && hasAgents) {
+        child.agents = {
+          list: () => [...liveAgents],
+          get: (id) => liveAgents.find((agent) => agent.session.id === id),
+        };
+      }
     }
     return child;
   }
@@ -104,12 +113,14 @@ function makeFakeCtx(options = {}) {
   };
 
   /** 模拟 agent 创建：返回 agent 对象，并触发已注册的 agent/created 监听器 */
-  function createAgent(sessionId = 'sess-test') {
+  function createAgent(sessionId = 'sess-test', { announce = true } = {}) {
     const agentReg = { tools: [], restrictions: [] };
     const agent = {
       session: { id: sessionId, ownEvents: () => [], snapshotEvents: () => [] },
       ctx: {
         tools: {
+          get(name) { return agentReg.tools.find((def) => def.name === name); },
+          getAll() { return [...agentReg.tools]; },
           register(def) {
             agentReg.tools.push(def);
             reg.tools.push(def);
@@ -140,7 +151,8 @@ function makeFakeCtx(options = {}) {
         systemPrompt: ctx.systemPrompt,
       },
     };
-    for (const item of reg.events.filter((e) => e.evt === 'agent/created')) item.fn({ agent });
+    liveAgents.push(agent);
+    if (announce) for (const item of reg.events.filter((e) => e.evt === 'agent/created')) item.fn({ agent });
     return { agent, agentReg };
   }
 

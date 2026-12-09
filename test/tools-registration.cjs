@@ -43,11 +43,68 @@ test('不同 agent 各自注册一份（互不影响）', () => {
   assert.strictEqual(names.filter((n) => n === 'memory_write').length, 2);
 });
 
+test('插件激活时会为已经存活的 agent 补注册工具', () => {
+  const env = makeFakeCtx({ apiKey: '' });
+  const { agentReg } = env.createAgent('sess-existing', { announce: false });
+  assert.strictEqual(agentReg.tools.length, 0, '夹具应先存在一个没有收到 created 事件的 Agent');
+
+  plugin.apply(env.ctx, { dataDir: tmpDir, dbPath: path.join(tmpDir, 'existing.sqlite3'), capture: false, autoRecall: false, dashboard: false });
+  assert.deepStrictEqual(agentReg.tools.map((tool) => tool.name).sort(), ['memory', 'memory_write']);
+  env.dispose();
+});
+
+test('插件重载清理后，同一批存活 agent 会重新获得工具', () => {
+  const sharedAgents = [];
+  const env = makeFakeCtx({ apiKey: '', sharedAgents });
+  const config = { dataDir: tmpDir, dbPath: path.join(tmpDir, 'reload.sqlite3'), capture: false, autoRecall: false, dashboard: false };
+
+  plugin.apply(env.ctx, config);
+  const { agentReg } = env.createAgent('sess-reload');
+  assert.strictEqual(agentReg.tools.length, 2);
+  env.dispose();
+  assert.strictEqual(agentReg.tools.length, 0, '旧卸载清理必须仍然生效');
+
+  // 真实重载属于新 fiber：第二个上下文只继承仍存活的 Agent，不继承旧监听器。
+  const reloaded = makeFakeCtx({ apiKey: '', sharedAgents });
+  plugin.apply(reloaded.ctx, config);
+  assert.deepStrictEqual(agentReg.tools.map((tool) => tool.name).sort(), ['memory', 'memory_write']);
+  reloaded.dispose();
+  const entries = fs.readFileSync(path.join(tmpDir, 'tools.log'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.ok(entries.some((entry) => entry.ev === 'agent-created' && entry.sid === 'sess-reload' && entry.trigger === 'sweep' && entry.total === 2),
+    '第二次激活应由 sweep 接回事件路径注册过的 Agent');
+});
+
+test('没有 agents 服务时，未来 agent/created 仍能注册工具', () => {
+  const env = makeFakeCtx({ apiKey: '', hasAgents: false });
+  plugin.apply(env.ctx, { dataDir: tmpDir, dbPath: path.join(tmpDir, 'no-agents.sqlite3'), capture: false, autoRecall: false, dashboard: false });
+  const { agentReg } = env.createAgent('sess-no-agents');
+  assert.deepStrictEqual(agentReg.tools.map((tool) => tool.name).sort(), ['memory', 'memory_write']);
+  env.dispose();
+});
+
 test('tools.log 记录了 agent-created 的重复计数（诊断可用）', () => {
-  const logPath = path.join(os.homedir(), '.dsh', 'dsh-livingmemory', 'tools.log');
+  const logPath = path.join(tmpDir, 'tools.log');
   assert.ok(fs.existsSync(logPath), `应生成 ${logPath}`);
-  const lines = fs.readFileSync(logPath, 'utf8').split('\n').filter(Boolean);
-  assert.ok(lines.some((l) => l.includes('"ev":"agent-created"')), '缺少 agent-created 记录');
+  const entries = fs.readFileSync(logPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const created = entries.filter((entry) => entry.ev === 'agent-created' && entry.sid === 'sess-dup');
+  assert.ok(created.length >= 1, '缺少 agent-created 记录');
+  assert.strictEqual(created.at(-1).total, 2, '诊断必须通过 getAll 读到真实的两个工具');
+  assert.strictEqual(created.at(-1).dupMemory, 0);
+  assert.strictEqual(created.at(-1).dupWrite, 0);
+  assert.ok(entries.some((entry) => entry.ev === 'agents-reconciled' && entry.count >= 1), '应记录真实的非空激活扫尾');
+});
+
+test('工具诊断失败会写 diagnostic-error，不再静默吞掉同名冲突', () => {
+  const env = makeFakeCtx({ apiKey: '' });
+  const { agent } = env.createAgent('sess-diagnostic-error', { announce: false });
+  agent.ctx.tools.getAll = () => { throw new Error('duplicate memory tools'); };
+  plugin.apply(env.ctx, { dataDir: tmpDir, dbPath: path.join(tmpDir, 'diagnostic-error.sqlite3'), capture: false, autoRecall: false, dashboard: false });
+  const entries = fs.readFileSync(path.join(tmpDir, 'tools.log'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const diagnostic = entries.find((entry) => entry.ev === 'diagnostic-error' && entry.sid === 'sess-diagnostic-error');
+  assert.ok(diagnostic, 'getAll 抛错时必须留下诊断日志');
+  assert.match(diagnostic.error, /duplicate memory tools/);
+  assert.strictEqual(diagnostic.trigger, 'sweep');
+  env.dispose();
 });
 
 test('volatile 配置在工具调用前重新解析，旧实例立即使用新值', async () => {
