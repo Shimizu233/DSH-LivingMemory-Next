@@ -278,8 +278,8 @@ test('bundle carries no sourceMappingURL into the build tree', () => {
  * 只实现本插件用到的那几面（slots / locale / configForms / remote / effect），
  * 用来验证「注册的槽位名、注册项字段、locale 命名空间、dashboard 开关」是否符合契约。
  */
-function fakeContext(sectionValue) {
-  const calls = { effect: [], localeRegister: [], inject: [], register: [], configFormsGet: [] };
+function fakeContext(sectionValue, { catalogApi = 'legacy' } = {}) {
+  const calls = { effect: [], localeRegister: [], inject: [], register: [], configFormsGet: [], catalog: [], contextInject: [] };
   let snapshot = {
     status: 'ready',
     value: sectionValue,
@@ -317,7 +317,12 @@ function fakeContext(sectionValue) {
       get(id) { calls.configFormsGet.push(id); return form; },
     },
     remote: {
-      session: { modelCatalog: async () => ({ ok: true, value: { groups: [] } }) },
+      ...(catalogApi === 'modern' ? {
+        models: { catalog: async () => { calls.catalog.push('modern'); return { ok: true, value: { groups: [] } }; } },
+      } : {}),
+      session: catalogApi === 'legacy'
+        ? { modelCatalog: async () => { calls.catalog.push('legacy'); return { ok: true, value: { groups: [] } }; } }
+        : {},
       commands: { execute: async () => ({ ok: true, value: { result: { kind: 'success', text: 'livingmemory:enabled' } } }) },
       credentials: {
         describe: async () => ({ ok: true, value: {} }),
@@ -330,6 +335,12 @@ function fakeContext(sectionValue) {
       const dispose = callback();
       return () => { if (typeof dispose === 'function') dispose(); };
     },
+    inject(deps, callback) {
+      calls.contextInject.push(deps);
+      // 可选子作用域只在新 namespace 真实存在时启动；旧版不能读取它。
+      if (deps.includes('remote.models') && catalogApi === 'modern') callback(ctx);
+      return { dispose() {} };
+    },
   };
   /** 模拟 Host 推送新的配置节。 */
   const push = (next) => {
@@ -338,6 +349,34 @@ function fakeContext(sectionValue) {
   };
   return { ctx, calls, push };
 }
+
+test('模型目录优先使用 DSH alpha.4 的 remote.models.catalog', async () => {
+  const { ctx, calls } = fakeContext({ dashboard: true }, { catalogApi: 'modern' });
+  const { exports } = loadModule(readClient());
+  exports.apply(ctx);
+  const section = calls.register.find(entry => entry.options.name === 'settings.section');
+  const result = await section.options.inject().loadCatalog();
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls.catalog, ['modern']);
+});
+
+test('模型目录在旧版 DSH 上保留 session.modelCatalog 回退', async () => {
+  const { ctx, calls } = fakeContext({ dashboard: true }, { catalogApi: 'legacy' });
+  const { exports } = loadModule(readClient());
+  exports.apply(ctx);
+  const section = calls.register.find(entry => entry.options.name === 'settings.section');
+  const result = await section.options.inject().loadCatalog();
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls.catalog, ['legacy']);
+});
+
+test('模型目录接口完全缺失时返回可诊断错误', async () => {
+  const { ctx, calls } = fakeContext({ dashboard: true }, { catalogApi: 'missing' });
+  const { exports } = loadModule(readClient());
+  exports.apply(ctx);
+  const section = calls.register.find(entry => entry.options.name === 'settings.section');
+  await assert.rejects(section.options.inject().loadCatalog(), /models\.catalog/);
+});
 
 test('apply registers both slots against the real service faces', () => {
   const { ctx, calls } = fakeContext({ dashboard: true, dashboardBasePath: '/livingmemory' });

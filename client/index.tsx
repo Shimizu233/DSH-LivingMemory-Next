@@ -408,6 +408,7 @@ interface SlotRegistrationOptions {
 }
 
 interface ClientContext {
+  inject(deps: readonly string[], callback: (ctx: ClientContext) => void): unknown;
   slots: {
     inject(key: string, callback: () => void | (() => void)): () => void;
     register(options: SlotRegistrationOptions, component: any): () => void;
@@ -418,7 +419,10 @@ interface ClientContext {
   };
   configForms: { get<T>(entryId: string): ConfigForm };
   remote: {
-    session: { modelCatalog(): Promise<RemoteResult<ModelCatalog>> };
+    /** DSH 0.2.3-alpha.4+：模型目录迁至 models namespace。 */
+    models?: { catalog?: () => Promise<RemoteResult<ModelCatalog>> };
+    /** alpha.3 兼容入口；alpha.4 仍提供 session namespace，但移除此方法。 */
+    session: { modelCatalog?: () => Promise<RemoteResult<ModelCatalog>> };
     commands: {
       execute(sessionId: string, line: string, attachments: readonly unknown[]): Promise<RemoteResult<CommandExecution>>;
     };
@@ -1874,8 +1878,29 @@ export function apply(ctx: ClientContext): void {
       return false;
     }
   };
-  /** 目录读取原样交给组件，由它决定 loading / 可重试错误。 */
-  const loadCatalog = (): Promise<RemoteResult<ModelCatalog>> => ctx.remote.session.modelCatalog();
+  /**
+   * alpha.4 的 models.catalog 用子作用域可选注入：不能在未 inject 时读取
+   * remote.models，也不能为了兼容 alpha.3 把它变成整个插件的硬依赖。
+   */
+  let modernCatalog: (() => Promise<RemoteResult<ModelCatalog>>) | null = null;
+  ctx.inject(['remote.models'], (scope: ClientContext) => {
+    const models = scope.remote.models;
+    const catalog = models?.catalog;
+    if (!models || typeof catalog !== 'function') return;
+    scope.effect(() => {
+      const loader = () => catalog.call(models);
+      modernCatalog = loader;
+      return () => { if (modernCatalog === loader) modernCatalog = null; };
+    });
+  });
+
+  /** 新接口存在但返回失败时不回退，避免把真实目录错误掩盖成旧接口重试。 */
+  const loadCatalog = (): Promise<RemoteResult<ModelCatalog>> => {
+    if (modernCatalog) return modernCatalog();
+    const legacy = ctx.remote.session?.modelCatalog;
+    if (typeof legacy === 'function') return legacy.call(ctx.remote.session);
+    return Promise.reject(new Error('当前 DSH 未提供模型目录接口（models.catalog）'));
+  };
   const mutateSettings = (ops: readonly PathOp[]): Promise<any> => (ctx.remote as any).settings.mutate(SECTION_ID, ops, undefined);
   const describeSecrets = (refs: readonly string[]): Promise<Record<string, SecretState>> => describeRefs(ctx, refs);
   const executeMode = (sessionId: string, mode: ClientSessionMode): Promise<RemoteResult<CommandExecution>> =>
