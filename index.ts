@@ -443,11 +443,10 @@ function apply(ctx: any, rawConfig: any = {}) {
     }));
   }, 'commands');
 
-  optionalInject(['sessionProjections'], (c: any) => {
+  optionalInject(['sessionProjections'], async (c: any) => {
     try {
-      // 注册归属于这个注入上下文，卸载时由宿主释放；Promise 只负责暴露注册失败。
-      const pending = c.sessionProjections.register(sessionModes.createSessionModeProjection());
-      Promise.resolve(pending).catch((e: any) => log.warn(`[livingmemory] 会话模式投影注册失败: ${e?.message || e}`));
+      // 注册归属于这个注入上下文，卸载时由宿主释放；按指南等待安装完成后再公开消费。
+      await c.sessionProjections.register(sessionModes.createSessionModeProjection());
     } catch (e: any) {
       log.warn(`[livingmemory] 会话模式投影不可用: ${e?.message || e}`);
     }
