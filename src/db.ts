@@ -1,5 +1,6 @@
 'use strict';
 const atom = require('./atom');
+const embedding = require('./embedding');
 /**
  * SQLite 存储层（node:sqlite 内建，无需原生编译）。
  *
@@ -23,6 +24,14 @@ const { DatabaseSync } = require('node:sqlite');
  * 2 = 图入口 FTS 改为 CJK「单字 + 相邻二字组」词元格式（见 graph_fts_version）。
  */
 const SCHEMA_VERSION = 2;
+
+/**
+ * meta 中记录「memories.vector 所在的文档向量空间」的键。
+ * 值是 embedding.embeddingSpaceSignature 的规范 JSON：
+ *   {"model":"...","dim":1024,"documentPrefix":"..."}
+ * 旧库没有这条 meta（无签名）；兼容与迁移判定见 src/vector.ts → inspectVectorSpace。
+ */
+const EMBEDDING_SPACE_META_KEY = 'embedding_space_signature';
 
 /**
  * 图入口 FTS（graph_entries_fts.content）的词元格式版本。
@@ -305,6 +314,64 @@ function readMeta(db: any, key: any) {
 function writeMeta(db: any, key: any, value: any) {
   db.prepare('INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
     .run(key, String(value));
+}
+
+function deleteMeta(db: any, key: any) {
+  db.prepare('DELETE FROM meta WHERE key = ?').run(key);
+}
+
+/**
+ * 读取 meta 中的向量空间签名并区分三态：
+ *   missing = 从未写过签名（旧版遗留库）
+ *   ok      = 合法规范签名
+ *   invalid = 值存在但为空 / JSON 损坏 / 形状不合法（不能当作「无签名旧库」蒙混）
+ */
+function readEmbeddingSpaceState(db: any) {
+  const raw = readMeta(db, EMBEDDING_SPACE_META_KEY);
+  if (raw === null) return { status: 'missing' as const, signature: null, raw: null as string | null, error: null as string | null };
+  if (!raw.trim()) {
+    return { status: 'invalid' as const, signature: null, raw, error: `${EMBEDDING_SPACE_META_KEY} 的值为空` };
+  }
+  let parsed: any;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e: any) {
+    return { status: 'invalid' as const, signature: null, raw, error: `JSON 解析失败: ${String(e?.message || e)}` };
+  }
+  const signature = embedding.parseEmbeddingSpaceSignature(parsed);
+  if (!signature) {
+    return {
+      status: 'invalid' as const,
+      signature: null,
+      raw,
+      error: `${EMBEDDING_SPACE_META_KEY} 形状非法（需要字符串 model、正整数 dim、字符串 documentPrefix）`,
+    };
+  }
+  return { status: 'ok' as const, signature, raw, error: null as string | null };
+}
+
+/** 仅当 meta 中存在合法签名时返回规范签名对象，否则 null（详细信息用 readEmbeddingSpaceState）。 */
+function readEmbeddingSpaceSignature(db: any) {
+  const state = readEmbeddingSpaceState(db);
+  return state.status === 'ok' ? state.signature : null;
+}
+
+/**
+ * 写入 / 覆盖向量空间签名（只接受合法签名对象，写入前做规范序列化）。
+ * 本身不开启事务；需要与清空 / 写入向量原子提交时，由调用方包在 transaction 里。
+ */
+function writeEmbeddingSpaceSignature(db: any, signature: any) {
+  const canonical = embedding.parseEmbeddingSpaceSignature(signature);
+  if (!canonical) {
+    throw new TypeError(`writeEmbeddingSpaceSignature: 非法向量空间签名（需要字符串 model、正整数 dim、字符串 documentPrefix）`);
+  }
+  writeMeta(db, EMBEDDING_SPACE_META_KEY, embedding.serializeEmbeddingSpaceSignature(canonical));
+  return canonical;
+}
+
+/** 删除签名（仅用于显式维护 / 还原为无签名状态；普通路径不要调用）。 */
+function clearEmbeddingSpaceSignature(db: any) {
+  deleteMeta(db, EMBEDDING_SPACE_META_KEY);
 }
 
 /** 当前库的图入口 FTS 词元格式版本（0 = 旧格式或未标记）。 */
@@ -669,12 +736,20 @@ function num(v: any, dflt: any) {
 module.exports = {
   SCHEMA_VERSION,
   GRAPH_FTS_VERSION,
+  EMBEDDING_SPACE_META_KEY,
   nowSec,
   openDb,
   ensureSchema,
   transaction,
   tokenizeCjkText,
   graphFtsVersion,
+  readMeta,
+  writeMeta,
+  deleteMeta,
+  readEmbeddingSpaceState,
+  readEmbeddingSpaceSignature,
+  writeEmbeddingSpaceSignature,
+  clearEmbeddingSpaceSignature,
   insertMemory,
   updateMemory,
   deleteMemory,

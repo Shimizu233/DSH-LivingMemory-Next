@@ -67,13 +67,30 @@ function tokenizeQuery(text: any) {
   return s ? s.split(' ') : [];
 }
 
+const SINGLE_CJK_RE = /^[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]$/u;
+
+/** 是否恰好是一个 CJK 基本/扩展 A/兼容区汉字（按码点计）。 */
+function isSingleCjkToken(token: any): boolean {
+  return typeof token === 'string' && SINGLE_CJK_RE.test(token);
+}
+
+/**
+ * 查询 tokens 是否归约为唯一一个 CJK 单字；是则返回该字，否则 null。
+ * 只对这种查询启用 FTS 中缀兜底，多字词/英文/停用词清空后的查询不走兜底。
+ */
+function singleCjkQueryChar(tokens: any): string | null {
+  if (!Array.isArray(tokens) || !tokens.length) return null;
+  const unique = [...new Set(tokens.filter((t: any) => typeof t === 'string' && t))];
+  return unique.length === 1 && isSingleCjkToken(unique[0]) ? unique[0] : null;
+}
+
 /** 把词数组转成安全的 FTS5 MATCH 表达式（OR 连接，带前缀通配）。 */
 function toFtsQuery(tokens: any, { prefix = true }: any = {}) {
   const esc = tokens
     .filter((t: any) => t && /[\p{L}\p{N}]/u.test(t))
     .map((t: any) => {
       // 中文单字也需要前缀：否则“猫”无法命中被 jieba 当作一个词索引的“猫娘/猫咪”。
-      const singleCjk = t.length === 1 && /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/u.test(t);
+      const singleCjk = isSingleCjkToken(t);
       return '"' + t.replace(/"/g, '""') + '"' + (prefix && (t.length > 1 || singleCjk) ? '*' : '');
     });
   if (!esc.length) return null;
@@ -81,4 +98,8 @@ function toFtsQuery(tokens: any, { prefix = true }: any = {}) {
   return esc.join(' OR ');
 }
 
-module.exports = { getJieba, tokenizeForIndex, tokenizeQuery, toFtsQuery, STOPWORDS, isStopword };
+module.exports = {
+  getJieba, tokenizeForIndex, tokenizeQuery, toFtsQuery,
+  isSingleCjkToken, singleCjkQueryChar,
+  STOPWORDS, isStopword,
+};

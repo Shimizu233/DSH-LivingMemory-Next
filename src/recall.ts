@@ -33,16 +33,19 @@
 const dbm = require('./db');
 const graph = require('./graph');
 const llm = require('./llm');
-const { tokenizeQuery, toFtsQuery } = require('./jieba');
+const { tokenizeQuery, toFtsQuery, singleCjkQueryChar } = require('./jieba');
 const { computeDecayScore, rankingWeightOf } = require('./atom');
 const { finiteNumber, normalizeTimestampSeconds } = require('./time');
-const { assertEmbeddingDimension } = require('./vector');
+const { assertEmbeddingDimension, inspectVectorSpace, MIGRATION_REQUIRED } = require('./vector');
+const { applyEmbeddingPrefix } = require('./embedding');
 
 const DEFAULT_RRF_K = 60;
 const DEFAULT_STATUSES: readonly any[] = Object.freeze(['active']);
 const DEFAULT_HOPS = 1;
 const DEFAULT_VECTOR_SCAN_LIMIT = 5000;
 const DEFAULT_DECAY_POOL = 300;
+const DEFAULT_SINGLE_CJK_SUBSTRING_LIMIT = 8;
+const FOLLOWUP_ANCHOR_STATUSES: readonly string[] = Object.freeze(['active', 'dormant']);
 // 衰减路是「全库按权重排名」，不是相关性召回；权重压低到 0.35，
 // 避免无关记忆仅凭新鲜度挤掉 FTS/向量/图谱真正命中项。
 const DEFAULT_ROUTE_WEIGHTS: Record<string, any> = Object.freeze({ fts: 1, vector: 1, graph: 1, decay: 0.35 });
@@ -171,11 +174,136 @@ function rrfFuse(routeRanks: any, { k = DEFAULT_RRF_K, weights = {} }: any = {})
 
 // ── 各路召回 ─────────────────────────────────────────────
 
-/** FTS5(jieba) 路：同 bm25_retriever.py。 */
-function ftsChannel(db: any, tokens: any, { limit }: any) {
+/** 仅单 CJK 字：cfg.recallSingleCjkSubstring 默认开启，只识别明确关闭值。 */
+function singleCjkSubstringEnabled(cfg: any = {}) {
+  const raw = cfg?.recallSingleCjkSubstring;
+  if (raw === undefined || raw === null || raw === '') return true;
+  if (typeof raw === 'boolean') return raw;
+  const s = String(raw).trim().toLowerCase();
+  return !['0', 'false', 'off', 'no', 'none', 'disabled'].includes(s);
+}
+
+/**
+ * 单 CJK 字的词中命中兜底（如“茶”→“喝茶”）。
+ *
+ * 只扫描已分词 FTS 索引列里的子串，结果恒受总 limit 与独立的 8 条上限约束；
+ * 有 statuses/sessionId/scope 时在 SQL 与 JS 两侧过滤，绝不扩大到别的会话/退役状态。
+ * 返回 {id, score}，分数仅作为 FTS 路内的低权重补充，不参与任何新排序公式。
+ */
+function singleCjkSubstringChannel(db: any, char: any, {
+  limit = DEFAULT_SINGLE_CJK_SUBSTRING_LIMIT,
+  statuses,
+  sessionId = null,
+  scope = 'session-first',
+  excludeIds = null,
+}: any = {}) {
+  if (typeof char !== 'string' || char.length !== 1) return [];
+  const cap = Math.max(0, Math.min(DEFAULT_SINGLE_CJK_SUBSTRING_LIMIT, Math.floor(num(limit, 0))));
+  if (!cap) return [];
+  const excluded: Set<number> = excludeIds instanceof Set ? excludeIds : new Set();
+  const where: string[] = ['instr(f.content_tokens, ?) > 0'];
+  const params: any[] = [];
+  if (Array.isArray(statuses) && statuses.length) {
+    where.push(`m.status IN (${statuses.map(() => '?').join(',')})`);
+    params.push(...statuses);
+  }
+  if (scope === 'session-only' && sessionId) {
+    where.push('m.session_id = ?');
+    params.push(sessionId);
+  } else if (scope === 'session-first' && sessionId) {
+    where.push("(m.session_id = ? OR m.session_id IS NULL OR m.session_id = '' OR m.scope = 'global')");
+    params.push(sessionId);
+  }
+  const fetchLimit = cap + excluded.size;
+  const rows = db.prepare(`SELECT f.memory_id AS id, instr(f.content_tokens, ?) AS hit_pos,
+      m.session_id AS session_id, m.scope AS scope
+    FROM memories_fts f
+    JOIN memories m ON m.id = f.memory_id
+    WHERE ${where.join(' AND ')}
+    ORDER BY hit_pos ASC, m.updated_at DESC, f.memory_id ASC
+    LIMIT ?`).all(char, char, ...params, fetchLimit);
+  const out: Array<{ id: number; score: number }> = [];
+  for (const row of rows) {
+    const id = Number(row.id);
+    if (!Number.isFinite(id) || excluded.has(id)) continue;
+    if (!inScope({ session_id: row.session_id, scope: row.scope }, { sessionId, scope })) continue;
+    out.push({ id, score: 0.5 / (1 + out.length * 0.1) });
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+
+/**
+ * 受控 FTS 主查询：在 SQL 内先按 statuses/scope 过滤再 LIMIT，保留原 bm25 分数映射。
+ * 不能先取原始 top-N 再过滤：否则 expired/越 scope 行会占满 limit，令合法候选（含单字兜底）饥饿。
+ */
+function searchFtsControlled(db: any, ftsQuery: any, {
+  limit = 30,
+  statuses,
+  sessionId = null,
+  scope = 'session-first',
+}: any = {}) {
+  const totalLimit = Math.max(0, Math.floor(num(limit, 30)));
+  if (!ftsQuery || !totalLimit) return [];
+  const where: string[] = ['memories_fts MATCH ?'];
+  const params: any[] = [ftsQuery];
+  if (Array.isArray(statuses) && statuses.length) {
+    where.push(`m.status IN (${statuses.map(() => '?').join(',')})`);
+    params.push(...statuses);
+  }
+  if (sessionId && scope !== 'global') {
+    if (scope === 'session-only') {
+      where.push('m.session_id = ?');
+      params.push(sessionId);
+    } else {
+      where.push("(m.session_id = ? OR m.session_id IS NULL OR m.session_id = '' OR m.scope = 'global')");
+      params.push(sessionId);
+    }
+  }
+  const rows = db.prepare(`SELECT memories_fts.memory_id AS id, bm25(memories_fts) AS b
+    FROM memories_fts
+    JOIN memories m ON m.id = memories_fts.memory_id
+    WHERE ${where.join(' AND ')}
+    ORDER BY b LIMIT ?`).all(...params, totalLimit);
+  // 与 db.searchFts 完全相同的 bm25 负值 → (0,1] 映射，再压到 [0.5,1]。
+  return rows.map((r: any) => ({ id: Number(r.id), score: 1 / (1 + Math.max(0, -Number(r.b))) }))
+    .map((r: any) => ({ id: r.id, score: Math.min(1, 0.5 + r.score / 2) }));
+}
+
+/**
+ * FTS5(jieba) 路：同 bm25_retriever.py，保留单字前缀主查询；
+ * 仅当查询归约为单个 CJK 字、开关开启且主查询未占满 limit 时，补少量词中子串候选。
+ */
+function ftsChannel(db: any, tokens: any, {
+  limit = 30,
+  statuses,
+  sessionId = null,
+  scope = 'session-first',
+  singleCjkSubstring = true,
+}: any = {}) {
+  const totalLimit = Math.max(0, Math.floor(num(limit, 30)));
+  if (!totalLimit) return [];
   const ftsQuery = toFtsQuery(tokens);
   if (!ftsQuery) return [];
-  return dbm.searchFts(db, ftsQuery, limit).map((hit: any) => ({ id: Number(hit.id), score: Number(hit.score) }));
+  const ranked: Array<{ id: number; score: number }> = searchFtsControlled(db, ftsQuery, {
+    limit: totalLimit,
+    statuses,
+    sessionId,
+    scope,
+  });
+  const char = singleCjkSubstring ? singleCjkQueryChar(tokens) : null;
+  if (!char) return ranked;
+  const remaining = totalLimit - ranked.length;
+  if (remaining <= 0) return ranked;
+  const seen = new Set(ranked.map((hit: any) => hit.id));
+  const fallback = singleCjkSubstringChannel(db, char, {
+    limit: Math.min(DEFAULT_SINGLE_CJK_SUBSTRING_LIMIT, remaining),
+    statuses,
+    sessionId,
+    scope,
+    excludeIds: seen,
+  });
+  return [...ranked, ...fallback];
 }
 
 /** 衰减/权重路：用 atom.weightOf 给「当前仍有效」的记忆重算权重并排名。 */
@@ -201,10 +329,15 @@ async function vectorChannel(db: any, cfg: any, query: any, {
 }: any) {
   const mode = embeddingMode(cfg);
   if (mode === 'off') return { ranked: [] as any[], skipped: 'embedding off' };
+  const space = inspectVectorSpace(db, cfg);
+  if (!space.compatible) {
+    logger.warn(`[recall] ${space.diagnostic}`);
+    return { ranked: [] as any[], skipped: MIGRATION_REQUIRED, diagnostics: space };
+  }
   const getVector = embedder || makeDefaultEmbedder(cfg, credentials, llmClient);
   let queryVector: any;
   try {
-    queryVector = await getVector(query, { signal });
+    queryVector = await getVector(applyEmbeddingPrefix(query, 'query', cfg), { signal });
   } catch (e: any) {
     logger.warn(`[recall] 查询向量获取失败，已跳过向量路: ${e.message}`);
     return { ranked: [], skipped: 'embedding failed' };
@@ -593,15 +726,20 @@ async function searchMemories(db: any, {
   // 1) FTS5 路
   let ftsRanked: any = [];
   try {
-    ftsRanked = filterRanked(db, ftsChannel(db, tokens, { limit: candidateK * 2 }), {
-      statuses: statusList, ...scopeOpts,
-    });
+    ftsRanked = filterRanked(db, ftsChannel(db, tokens, {
+      limit: candidateK * 2,
+      statuses: statusList,
+      ...scopeOpts,
+      singleCjkSubstring: singleCjkSubstringEnabled(cfg),
+    }), { statuses: statusList, ...scopeOpts });
   } catch (e: any) {
     log.warn(`[recall] FTS 路失败，已跳过: ${e.message}`);
   }
 
   // 2) 向量路（可选）
   let vectorRanked: any = [];
+  let vectorSkipped: string | null = null;
+  let vectorSpace: any = null;
   if (signal && signal.aborted) {
     empty.elapsedMs = Date.now() - started;
     return empty;
@@ -611,7 +749,10 @@ async function searchMemories(db: any, {
       limit: candidateK, statuses: statusList, ...scopeOpts, embedder, credentials, signal, logger: log, llm: llmClient,
     });
     vectorRanked = vectorResult.ranked;
+    vectorSkipped = vectorResult.skipped || null;
+    vectorSpace = vectorResult.diagnostics || null;
   } catch (e: any) {
+    vectorSkipped = 'embedding failed';
     log.warn(`[recall] 向量路失败，已跳过: ${e.message}`);
   }
 
@@ -651,7 +792,7 @@ async function searchMemories(db: any, {
     empty.elapsedMs = Date.now() - started;
     empty.diagnostics = {
       fts: 0, vector: 0, decay: 0, decayScanned: decayRanked.length, graph: 0,
-      candidateK, rerank: idleRerank,
+      candidateK, rerank: idleRerank, vectorSkipped, vectorSpace,
     };
     return empty;
   }
@@ -659,7 +800,7 @@ async function searchMemories(db: any, {
     empty.elapsedMs = Date.now() - started;
     empty.diagnostics = {
       fts: ftsRanked.length, vector: vectorRanked.length, decay: decayRelevant.length, decayScanned: decayRanked.length, graph: graphRanked.length,
-      candidateK, rerank: idleRerank,
+      candidateK, rerank: idleRerank, vectorSkipped, vectorSpace,
     };
     return empty;
   }
@@ -783,8 +924,64 @@ async function searchMemories(db: any, {
       graph: graphRanked.length,
       candidateK,
       embedding: embeddingMode(cfg),
+      vectorSkipped,
+      vectorSpace,
       rerank: rerankResult.diagnostics,
     },
+  };
+}
+
+/**
+ * 追问锚点行的纯校验：只允许 active/dormant，且必须仍满足当前 scope 与 persona。
+ * 明确排除 superseded/forgotten/expired 以及已有 merged_into 的归档行。
+ */
+function isFollowupAnchorRow(row: any, {
+  sessionId = null,
+  personaId = null,
+  scope = 'session-first',
+}: any = {}) {
+  if (!row || !sessionId) return false;
+  if (!FOLLOWUP_ANCHOR_STATUSES.includes(String(row.status || ''))) return false;
+  if (row.merged_into !== null && row.merged_into !== undefined) return false;
+  if (personaId !== null && personaId !== undefined && String(personaId) !== ''
+    && row.persona_id !== null && row.persona_id !== undefined && String(row.persona_id) !== ''
+    && String(row.persona_id) !== String(personaId)) return false;
+  return inScope(row, { sessionId, scope });
+}
+
+/**
+ * 只读地把上轮 anchor 重新取回为受控命中：
+ * - 重新查当前 memories 行，不复用上轮快照；
+ * - status/scope/persona 全部重新校验；
+ * - InjectLedger.recentIds 只用于标注是否属于显式去重豁免，不拒绝这一条 anchor；
+ * - 不调用 recordAccess、不写任何数据库状态。
+ */
+function resolveFollowupAnchor(db: any, {
+  memoryId,
+  identity,
+  scope = 'session-first',
+  recentIds = null,
+}: any = {}) {
+  const id = Number(memoryId);
+  if (!identity || typeof identity.sessionId !== 'string' || !identity.sessionId) return null;
+  if (!Number.isInteger(id) || id <= 0) return null;
+  let row: any;
+  try {
+    row = dbm.getMemory(db, id);
+  } catch {
+    return null;
+  }
+  if (!isFollowupAnchorRow(row, { sessionId: identity.sessionId, personaId: identity.personaId, scope })) return null;
+  const recentOverride = Boolean(recentIds && typeof recentIds.has === 'function' && recentIds.has(id));
+  return {
+    id,
+    memory: row,
+    score: 0,
+    rrf: 0,
+    signals: { fts: null, vector: null, decay: null, weight: null, ppr: null, graph: null, followupCarry: 1 },
+    ranks: { followupCarry: 0 },
+    followupCarry: true,
+    ...(recentOverride ? { carriedFromRecent: true } : {}),
   };
 }
 
@@ -809,15 +1006,21 @@ module.exports = {
   DEFAULT_RERANK_MODEL,
   DEFAULT_RERANK_CANDIDATE_K,
   DEFAULT_RERANK_WEIGHT,
+  DEFAULT_SINGLE_CJK_SUBSTRING_LIMIT,
+  FOLLOWUP_ANCHOR_STATUSES,
   embeddingMode,
   inScope,
   rrfFuse,
   applyRerank,
   rerankEnabled,
+  singleCjkSubstringEnabled,
   ftsChannel,
+  singleCjkSubstringChannel,
   decayChannel,
   vectorChannel,
   graphChannel,
   searchMemories,
+  isFollowupAnchorRow,
+  resolveFollowupAnchor,
   recordAccess,
 };

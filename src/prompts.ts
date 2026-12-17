@@ -98,12 +98,13 @@ const CONVERSATION_PROMPT = `# 任务说明
   "key_facts": ["{具体昵称}提到的关键事实1", "事实2"],
   "sentiment": "positive|neutral|negative",
   "importance": 0.7,
-  "atoms": [{"content": "一句话结论(≤40字)", "type": "episodic|factual|relational|preference|planned|unknown", "confidence": 0.8, "importance": 0.6}],
+  "atoms": [{"content": "一句话结论(≤40字)", "type": "episodic|factual|relational|preference|planned|unknown", "confidence": 0.8, "importance": 0.6, "supersedes_memory_id": "可选：这个原子明确纠正的旧记忆 id"}],
   "superseded_memory_ids": [可选：被本次新证据明确纠正的旧记忆 id]
 }
 \`\`\`
 \`atoms\` 为可选字段：若模型能拆分出可独立使用的原子事实就给出，缺失时由引擎按规则从 key_facts 分类。
-仅当新证据明确否定旧记忆时填写 \`superseded_memory_ids\`；不确定、仅补充细节或无旧记忆 id 时留空，禁止猜测。
+仅当新证据明确否定下方「已有相关记忆」时填写取代关系；优先在对应原子上填写 \`supersedes_memory_id\`，明确哪条新证据取代哪条旧记忆。顶层 \`superseded_memory_ids\` 只用于无法拆原子的兼容输出。
+只能引用下方实际出现的 \`#id\`；不确定、仅补充细节或没有旧记忆 id 时留空，禁止猜测。纠错不是重复强化：新证据要保留自己的完整表述。
 
 # 重要性评分标准 (0.0-1.0)
 - **0.9-1.0**: 非常重要(关键需求、重要决策、强烈情感表达)
@@ -368,10 +369,12 @@ function renderExistingMemories(existing: any) {
     const content = typeof item === 'string'
       ? item
       : String(item?.content || item?.memory?.content || '').trim();
-    if (content) rows.push(`- ${content}`);
+    const rawId = typeof item === 'string' ? null : Number(item?.id ?? item?.memory?.id);
+    const id = rawId !== null && Number.isInteger(rawId) && rawId > 0 ? rawId : null;
+    if (content) rows.push(`- ${id === null ? '' : `#${id} `}${content}`);
   }
   if (!rows.length) return '';
-  return `\n\n# 已有相关记忆（不要重复提取，仅在信息更新时说明差异）\n${rows.join('\n')}`;
+  return `\n\n# 已有相关记忆（#后面是可引用的记忆 id；不要重复提取，仅在信息更新时说明差异）\n${rows.join('\n')}`;
 }
 
 /**

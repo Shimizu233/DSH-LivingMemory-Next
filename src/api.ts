@@ -1737,10 +1737,10 @@ function backupStatus(deps: any) {
 
 const CONFIG_GROUPS: readonly any[] = Object.freeze([
   { key: 'storage', title: '存储', keys: ['dataDir', 'dbPath', 'role'] },
-  { key: 'recall', title: '召回', keys: ['autoRecall', 'recallTopK', 'recallTokenBudget', 'recallMinScore', 'recallDedupTurns', 'recallScope', 'injectSource'] },
+  { key: 'recall', title: '召回', keys: ['autoRecall', 'recallTopK', 'recallTokenBudget', 'recallMinScore', 'recallDedupTurns', 'recallFollowupCarry', 'recallFollowupTtlSec', 'recallFollowupMaxChars', 'recallSingleCjkSubstring', 'recallScope', 'injectSource'] },
   { key: 'capture', title: '采集与抽取', keys: ['capture', 'extractTriggerTurns', 'extractMaxBufferChars', 'extractOnCompaction', 'extractTimeoutMs'] },
   { key: 'llm', title: 'LLM', keys: ['llmProvider', 'llmBaseUrl', 'llmModel', 'llmApiKeyRef', 'llmTemperature', 'llmMaxTokens'] },
-  { key: 'embedding', title: '向量通道', keys: ['embedding', 'embeddingBaseUrl', 'embeddingModel', 'embeddingDim', 'embeddingBatch', 'embeddingApiKeyRef'] },
+  { key: 'embedding', title: '向量通道', keys: ['embedding', 'embeddingBaseUrl', 'embeddingModel', 'embeddingDim', 'embeddingBatch', 'embeddingApiKeyRef', 'embeddingQueryPrefix', 'embeddingDocumentPrefix'] },
   { key: 'lifecycle', title: '生命周期与整合', keys: ['decaySweepIntervalMs', 'patrolEnabled', 'patrolHour', 'dormantThreshold', 'expiredThreshold', 'reinforcementBoost', 'accessBoost', 'dedupeCosine', 'mergeCosine', 'consolidateIntervalMs'] },
   { key: 'dashboard', title: '看板', keys: ['dashboard', 'dashboardBasePath', 'clientTab', 'clientTabLabel'] },
   { key: 'debug', title: '调试', keys: ['debug'] },

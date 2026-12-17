@@ -39,7 +39,14 @@ const atom = require('./atom');
 const graph = require('./graph');
 const llmModule = require('./llm');
 const prompts = require('./prompts');
-const { assertEmbeddingDimension } = require('./vector');
+const { detectContradiction } = require('./consolidate');
+const {
+  assertEmbeddingDimension,
+  assertVectorSpaceCompatible,
+  inspectVectorSpace,
+  commitMemoryVector,
+} = require('./vector');
+const { applyEmbeddingPrefix } = require('./embedding');
 const { tokenizeForIndex, tokenizeQuery, toFtsQuery } = require('./jieba');
 
 // ── 规则分类器（upstream core/processors/atom_classifier.py）──────────
@@ -382,7 +389,15 @@ function normalizeParsedSummary(raw: any, { participantNames = [] }: any = {}) {
   data.participants = ensureList(data.participants);
   data.sentiment = validateSentiment(data.sentiment);
   data.importance = validateImportance(data.importance);
-  data.atoms = Array.isArray(data.atoms) ? data.atoms.filter((item: any) => item && typeof item === 'object') : [];
+  data.atoms = Array.isArray(data.atoms)
+    ? data.atoms.filter((item: any) => item && typeof item === 'object').map((item: any) => {
+      const replacement = Number(item.supersedes_memory_id);
+      return {
+        ...item,
+        supersedes_memory_id: Number.isInteger(replacement) && replacement > 0 ? replacement : null,
+      };
+    })
+    : [];
   data.superseded_memory_ids = [...new Set(ensureList(data.superseded_memory_ids)
     .map(Number).filter((id: any) => Number.isInteger(id) && id > 0))];
   // DSH 是单用户 Agent；保留 participants 供图谱人物节点使用，不再按平台群聊分叉。
@@ -1198,11 +1213,13 @@ async function writeMemoryVector(db: any, {
   if (embeddingMode(cfg) !== 'full') return false;
   const log = logger || noopLogger;
   try {
+    // 在请求远端前先确认文档向量空间；需要迁移时不得浪费时间或写入混合向量。
+    assertVectorSpaceCompatible(db, cfg);
     const getVector = resolveEmbedder({ llm: llmClient, cfg, credentials, embedder });
-    const vector = await getVector(text, { signal });
+    const vector = await getVector(applyEmbeddingPrefix(text, 'document', cfg), { signal });
     if (!vector || !vector.length) return false;
     const client = llmClient && typeof llmClient.toBlob === 'function' ? llmClient : llmModule;
-    dbm.updateMemory(db, memoryId, { vector: client.toBlob(vector) });
+    commitMemoryVector(db, memoryId, client.toBlob(vector), cfg);
     return true;
   } catch (e: any) {
     log.warn(`[extract] 向量写入失败（记忆 ${memoryId} 无向量）: ${e.message}`);
@@ -1671,7 +1688,7 @@ class MemoryExtractor {
    * @returns {Promise<Record<string, any>>} 规范化后的 parsed summary
    */
   async _complete({ conversation, sessionId, personaId, source, signal, participantNames = [] }: any) {
-    const existing = this._recentMemoriesForPrompt(sessionId);
+    const existing = this._recentMemoriesForPrompt(sessionId, personaId);
     const { system, user } = prompts.buildExtractionPrompt({
       persona: this.cfg.persona || null,
       userTitle: this.cfg.userTitle || '用户',
@@ -1749,28 +1766,152 @@ class MemoryExtractor {
   }
 
   /** 作为「已有记忆」提示，避免重复抽取（同 dedupe 提示思路）。 */
-  _recentMemoriesForPrompt(sessionId: any) {
+  _recentMemoriesForPrompt(sessionId: any, personaId: any = null) {
     try {
-      const rows = sessionId
-        ? this.db.prepare('SELECT content FROM memories WHERE session_id = ? ORDER BY updated_at DESC LIMIT 5').all(sessionId)
-        : this.db.prepare('SELECT content FROM memories ORDER BY updated_at DESC LIMIT 5').all();
-      return rows.map((row: any) => String(row.content || '')).filter(Boolean);
+      const rows = this.db.prepare(`SELECT id, content FROM memories
+        WHERE status IN ('active', 'dormant')
+          AND session_id IS ? AND persona_id IS ? AND scope = ?
+        ORDER BY updated_at DESC LIMIT 8`).all(
+        sessionId || null,
+        personaId || null,
+        this.cfg.memoryScope || 'global',
+      );
+      return rows.map((row: any) => ({ id: Number(row.id), content: String(row.content || '') }))
+        .filter((row: any) => row.id > 0 && row.content);
     } catch {
       return [];
     }
+  }
+
+  /** 旧记忆是否允许被当前抽取上下文取代；终态与其它作用域一律不可见。 */
+  _eligibleReplacement(row: any, { sessionId, personaId }: any) {
+    if (!row || ![atom.AtomStatus.ACTIVE, atom.AtomStatus.DORMANT].includes(row.status)) return false;
+    return String(row.session_id || '') === String(sessionId || '')
+      && String(row.persona_id || '') === String(personaId || '')
+      && String(row.scope || 'global') === String(this.cfg.memoryScope || 'global');
+  }
+
+  /**
+   * 把顶层兼容字段和逐原子字段解析成明确的 replacement 计划。
+   * 多原子时绝不使用 ids[0] 猜测；无法唯一对应的旧 ID 只保护新证据不被合并，
+   * 不贸然归档旧记忆。
+   */
+  _planReplacements(parsed: any, atoms: any, { sessionId, personaId }: any) {
+    const scope = { sessionId, personaId };
+    const topLevelIds = Array.isArray(parsed.superseded_memory_ids) ? parsed.superseded_memory_ids : [];
+    const requestedIds = new Set<number>();
+    for (const raw of topLevelIds) {
+      const id = Number(raw);
+      if (Number.isInteger(id) && id > 0) requestedIds.add(id);
+    }
+    for (const item of atoms) {
+      const id = Number(item.supersedes_memory_id);
+      if (Number.isInteger(id) && id > 0) requestedIds.add(id);
+    }
+
+    const oldById = new Map<number, any>();
+    const oldRowsById = new Map<number, any>();
+    for (const id of requestedIds) {
+      const row = dbm.getMemory(this.db, id);
+      if (row) oldRowsById.set(id, row);
+      if (this._eligibleReplacement(row, scope)) oldById.set(id, row);
+      else this.logger.warn(`[extract] 忽略无效或越权的 supersede id=${id} session=${sessionId || '-'}`);
+    }
+
+    const byAtom = new Map<number, Array<{ oldId: number; row: any }>>();
+    const replayByAtom = new Map<number, number>();
+    const skipMergeAtoms = new Set<number>();
+    const assignedOldIds = new Set<number>();
+    const completedReplacement = (oldId: number) => {
+      const old = oldRowsById.get(oldId);
+      if (!old || old.status !== atom.AtomStatus.SUPERSEDED) return null;
+      const keeperId = Number(old.merged_into ?? old.meta?.superseded_by);
+      if (!Number.isInteger(keeperId) || keeperId <= 0) return null;
+      const keeper = dbm.getMemory(this.db, keeperId);
+      if (!this._eligibleReplacement(keeper, scope)) return null;
+      const forwardIds = Array.isArray(keeper.meta?.supersedes_memory_ids)
+        ? keeper.meta.supersedes_memory_ids.map(Number)
+        : [];
+      return forwardIds.includes(oldId) ? keeperId : null;
+    };
+    const assign = (index: number, oldId: number) => {
+      const row = oldById.get(oldId);
+      if (!row) return;
+      const list = byAtom.get(index) || [];
+      if (!list.some((entry: any) => entry.oldId === oldId)) list.push({ oldId, row });
+      byAtom.set(index, list);
+      skipMergeAtoms.add(index);
+      assignedOldIds.add(oldId);
+    };
+
+    atoms.forEach((item: any, index: number) => {
+      const oldId = Number(item.supersedes_memory_id);
+      if (Number.isInteger(oldId) && oldId > 0) {
+        // 只要模型明确说了“这是纠正”，即便目标 ID 无效/越权，也绝不能
+        // 退回近重复路径去强化另一条旧记忆。无效关系只导致不归档，不丢新证据。
+        skipMergeAtoms.add(index);
+        const replayId = completedReplacement(oldId);
+        if (replayId) replayByAtom.set(index, replayId);
+        assign(index, oldId);
+      }
+    });
+
+    for (const rawId of topLevelIds) {
+      const oldId = Number(rawId);
+      if (atoms.length === 1 && Number.isInteger(oldId) && oldId > 0) {
+        skipMergeAtoms.add(0);
+        const replayId = completedReplacement(oldId);
+        if (replayId) replayByAtom.set(0, replayId);
+      }
+      if (!oldById.has(oldId)) {
+        // 顶层旧格式没有逐原子映射；目标无效时无法判断哪个原子是纠正，
+        // 保守地禁止本批合并，宁可留下重复候选，也不强化错误旧条。
+        if (Number.isInteger(oldId) && oldId > 0) {
+          for (let index = 0; index < atoms.length; index += 1) skipMergeAtoms.add(index);
+        }
+        continue;
+      }
+      if (assignedOldIds.has(oldId)) continue;
+      const old = oldById.get(oldId);
+      const contradictory: number[] = [];
+      atoms.forEach((item: any, index: number) => {
+        if (detectContradiction(old, item, {
+          minOverlap: num(this.cfg.contradictMinOverlap, 0.5),
+        }).contradicts) contradictory.push(index);
+      });
+      if (contradictory.length === 1) {
+        assign(contradictory[0], oldId);
+        continue;
+      }
+      if (!contradictory.length && atoms.length === 1) {
+        assign(0, oldId);
+        continue;
+      }
+
+      // 兼容旧模型只给顶层 ID 的输出：关系不唯一时不归档，但高度相似的
+      // 潜在纠正原子仍不得被近重复强化吞掉。
+      const protectedIndexes = contradictory.length ? contradictory : atoms
+        .map((item: any, index: number) => ({ item, index }))
+        .filter(({ item }: any) => contentSimilarity(item.content, old) >= clamp01(num(this.cfg.dedupeCosine, 0.92)))
+        .map(({ index }: any) => index);
+      for (const index of protectedIndexes) skipMergeAtoms.add(index);
+      this.logger.warn(`[extract] supersede id=${oldId} 无法唯一对应新原子，已保留证据但不归档旧记忆`);
+    }
+    return { byAtom, skipMergeAtoms, replayByAtom };
   }
 
   // ── 落库 ───────────────────────────────────────────────
 
   /**
    * 把规范化后的总结拆成原子并写库（含 FTS / 图谱 / 可选向量）。
-   * @returns {Promise<{created:number, merged:number, ids:number[], atoms:number, embedded:number}>}
+   * @returns {Promise<{created:number, merged:number, ids:number[], atoms:number, embedded:number, superseded:number}>}
    */
   async _persist({ parsed, sessionId, personaId, source, messages = [], signal = null }: any) {
     this._assertWritable(sessionId);
     const atoms = this._atomsFromParsed(parsed, { sessionId, personaId });
     const ids: any = [];
-    const supersededIds = Array.isArray(parsed.superseded_memory_ids) ? parsed.superseded_memory_ids : [];
+    const replacements = this._planReplacements(parsed, atoms, { sessionId, personaId });
+    const newIdByAtom = new Map<number, number>();
     let created = 0;
     let merged = 0;
     let embedded = 0;
@@ -1780,78 +1921,98 @@ class MemoryExtractor {
       ? `${messages[0].id}-${messages[messages.length - 1].id}`
       : null;
 
-    for (const [index, item] of atoms.entries()) {
-      const duplicate = this._findDuplicate(item, { sessionId });
-      if (duplicate) {
-        this._mergeInto(duplicate.row, { atom: item, parsed, distance: duplicate.similarity });
-        merged += 1;
-        ids.push(Number(duplicate.row.id));
-        continue;
+    // 新证据、图谱、双向取代血缘在一个同步事务里提交。向量请求在事务外等待，
+    // 因此取消或 embedding 失败不会留下「新旧同时 active」的半状态。
+    dbm.transaction(this.db, () => {
+      for (const [index, item] of atoms.entries()) {
+        const replayId = replacements.replayByAtom.get(index);
+        if (replayId) {
+          const replay = dbm.getMemory(this.db, replayId);
+          if (this._eligibleReplacement(replay, { sessionId, personaId })
+            && String(replay.content) === String(item.content)) {
+            this._mergeInto(replay, { atom: item, parsed, distance: 1 });
+            merged += 1;
+            ids.push(Number(replay.id));
+            continue;
+          }
+        }
+        if (!replacements.skipMergeAtoms.has(index)) {
+          const duplicate = this._findDuplicate(item, { sessionId, personaId });
+          if (duplicate) {
+            this._mergeInto(duplicate.row, { atom: item, parsed, distance: duplicate.similarity });
+            merged += 1;
+            ids.push(Number(duplicate.row.id));
+            continue;
+          }
+        }
+        const atomReplacements = replacements.byAtom.get(index) || [];
+        // 只放「这条原子自己的」信息；整段 summary/key_facts 不再复制进每条记忆。
+        const meta: any = {
+          source,
+          atom_index: index,
+          atom_type: item.atom_type,
+          confidence: item.confidence,
+          importance: item.importance,
+          entities: graph.dedupePreserveOrder(item.entities || []).slice(0, 8),
+          topics: ensureList(parsed.topics).slice(0, 6),
+          sentiment: parsed.sentiment,
+          interaction_type: parsed.interaction_type || 'private_chat',
+          summary_quality: parsed.quality,
+          summary_schema_version: 'v2',
+          ...(item.atom_full ? { atom_full: item.atom_full } : {}),
+          ...(atomReplacements.length
+            ? { supersedes_memory_ids: atomReplacements.map((entry: any) => entry.oldId) }
+            : {}),
+        };
+        const memoryId = dbm.insertMemory(this.db, {
+          atom_type: item.atom_type,
+          content: item.content,
+          content_tokens: tokenizeForIndex(item.content),
+          entities: item.entities,
+          importance: item.importance,
+          confidence: item.confidence,
+          decay_type: item.decay_type,
+          base_ttl_days: item.base_ttl_days,
+          status: atom.AtomStatus.ACTIVE,
+          session_id: sessionId || null,
+          persona_id: personaId || null,
+          scope: this.cfg.memoryScope || 'global',
+          raw_quote: parsed.summary ? String(parsed.summary).slice(0, 500) : null,
+          source_turns: sourceTurns,
+          event_time: item.event_time ?? null,
+          meta,
+        });
+        newIdByAtom.set(index, memoryId);
+        this._writeGraph(memoryId, item, { sessionId, personaId, topics: parsed.topics, participants: parsed.participants });
+        pendingVectors.push({ id: memoryId, content: item.content });
+        created += 1;
+        ids.push(memoryId);
       }
-      // 只放「这条原子自己的」信息；整段 summary/key_facts 不再复制进每条记忆
-      //（旧做法让看板里每条都显示同一坨几百字，看起来一模一样且特别长）
-      const meta: any = {
-        source,
-        atom_index: index,
-        atom_type: item.atom_type,
-        confidence: item.confidence,
-        importance: item.importance,
-        entities: graph.dedupePreserveOrder(item.entities || []).slice(0, 8),
-        topics: ensureList(parsed.topics).slice(0, 6),
-        sentiment: parsed.sentiment,
-        interaction_type: parsed.interaction_type || 'private_chat',
-        summary_quality: parsed.quality,
-        summary_schema_version: 'v2',
-        ...(item.atom_full ? { atom_full: item.atom_full } : {}),
-      };
-      const memoryId = dbm.insertMemory(this.db, {
-        atom_type: item.atom_type,
-        content: item.content,
-        content_tokens: tokenizeForIndex(item.content),
-        entities: item.entities,
-        importance: item.importance,
-        confidence: item.confidence,
-        decay_type: item.decay_type,
-        base_ttl_days: item.base_ttl_days,
-        status: atom.AtomStatus.ACTIVE,
-        session_id: sessionId || null,
-        persona_id: personaId || null,
-        scope: this.cfg.memoryScope || 'global',
-        raw_quote: parsed.summary ? String(parsed.summary).slice(0, 500) : null,
-        source_turns: sourceTurns,
-        event_time: item.event_time ?? null,
-        meta,
-      });
-      this._writeGraph(memoryId, item, { sessionId, personaId, topics: parsed.topics, participants: parsed.participants });
-      // 先把向量攒起来，循环结束后一次批量算（逐条太慢，见 resolveBatchEmbedder 的说明）
-      pendingVectors.push({ id: memoryId, content: item.content });
-      created += 1;
-      ids.push(memoryId);
-    }
+
+      for (const [atomIndex, atomReplacements] of replacements.byAtom) {
+        const keeperId = newIdByAtom.get(atomIndex);
+        if (!keeperId) continue;
+        for (const { oldId } of atomReplacements) {
+          const old = dbm.getMemory(this.db, oldId);
+          if (!this._eligibleReplacement(old, { sessionId, personaId }) || oldId === keeperId) continue;
+          dbm.updateMemory(this.db, oldId, {
+            status: 'superseded',
+            merged_into: keeperId,
+            meta: {
+              ...(old.meta || {}),
+              superseded_by: keeperId,
+              superseded_at: dbm.nowSec(),
+              supersede_reason: 'model_supersede',
+            },
+          });
+          superseded += 1;
+        }
+      }
+    });
 
     embedded = await this._writeVectors(pendingVectors, { signal });
-    // 向量请求可能等待较久；返回后重新确认，避免模式切换继续推进替代关系。
+    // 向量请求可能等待较久；返回后重新确认当前会话仍允许写入。
     this._assertWritable(sessionId);
-
-    // 先写入新证据，再标记旧记忆被替代；重复抽取不会重复累加计数。
-    for (const rawId of supersededIds) {
-      const oldId = Number(rawId);
-      if (ids.includes(oldId)) continue;
-      const old = dbm.getMemory(this.db, oldId);
-      if (!old || old.status === 'superseded' || old.status === 'forgotten') continue;
-      const keeperId = ids[0] || null;
-      dbm.updateMemory(this.db, oldId, {
-        status: 'superseded',
-        merged_into: keeperId,
-        meta: {
-          ...(old.meta || {}),
-          superseded_by: keeperId,
-          superseded_at: dbm.nowSec(),
-          supersede_reason: 'model_supersede',
-        },
-      });
-      superseded += 1;
-    }
 
     return { created, merged, ids, atoms: atoms.length, embedded, superseded };
   }
@@ -1874,6 +2035,7 @@ class MemoryExtractor {
       const eventTime = raw.event_time === undefined || raw.event_time === null
         ? (classifyAtom(content).eventTime ?? null)
         : Number(raw.event_time);
+      const replacement = Number(raw.supersedes_memory_id);
       const { ttlDays, decayType } = computeTtl(type, importance, 0, eventTime);
       llmAtoms.push({
         content,
@@ -1886,6 +2048,7 @@ class MemoryExtractor {
         entities: [...graph.dedupePreserveOrder(topics), ...graph.dedupePreserveOrder(participants)],
         session_id: sessionId || null,
         persona_id: personaId || null,
+        supersedes_memory_id: Number.isInteger(replacement) && replacement > 0 ? replacement : null,
       });
     }
 
@@ -1921,7 +2084,7 @@ class MemoryExtractor {
   }
 
   /** 近重复检测：FTS 拉候选 → 余弦（有向量）或词面 Jaccard 比较。 */
-  _findDuplicate(item: any, { sessionId }: any) {
+  _findDuplicate(item: any, { sessionId, personaId = null }: any) {
     const tokens = tokenizeQuery(item.content);
     const ftsQuery = toFtsQuery(tokens);
     if (!ftsQuery) return null;
@@ -1936,10 +2099,20 @@ class MemoryExtractor {
     for (const candidate of candidates) {
       const row = dbm.getMemory(this.db, candidate.id);
       if (!row) continue;
-      if (row.status === atom.AtomStatus.SUPERSEDED || row.status === atom.AtomStatus.FORGOTTEN) continue;
+      if (![atom.AtomStatus.ACTIVE, atom.AtomStatus.DORMANT].includes(row.status)) continue;
       if (sessionId && row.session_id && row.session_id !== sessionId) continue;
+      if (String(row.persona_id || '') !== String(personaId || '')) continue;
+      const expectedScope = String(this.cfg.memoryScope || 'global');
+      if (String(row.scope || 'global') !== expectedScope) continue;
+      if (expectedScope === 'session' && sessionId && String(row.session_id || '') !== String(sessionId)) continue;
       const similarity = contentSimilarity(item.content, row);
-      if (similarity >= threshold) return { row, similarity };
+      if (similarity < threshold) continue;
+      // 高相似不等于同义：「喜欢」与「不喜欢」共享大量词面和向量，
+      // 但相反证据必须各自保留，交给显式/夜间矛盾链路处理。
+      if (detectContradiction(row, item, {
+        minOverlap: num(this.cfg.contradictMinOverlap, 0.5),
+      }).contradicts) continue;
+      return { row, similarity };
     }
     return null;
   }
@@ -2024,16 +2197,25 @@ class MemoryExtractor {
   async _writeVectors(items: any, { signal }: any = {}) {
     if (embeddingMode(this.cfg) !== 'full' || !items || !items.length) return 0;
     const client = this.llm && typeof this.llm.toBlob === 'function' ? this.llm : llmModule;
+    const space = inspectVectorSpace(this.db, this.cfg);
+    if (!space.compatible) {
+      this.logger.warn(`[extract] ${space.diagnostic}`);
+      for (const it of items) await this._writeVector(it.id, it.content, { signal });
+      return 0;
+    }
     try {
       const batch = resolveBatchEmbedder({
         llm: this.llm, cfg: this.cfg, credentials: this.credentials, embedder: this.embedder,
       });
-      const vectors = await batch(items.map((x: any) => x.content), { signal });
+      const vectors = await batch(
+        items.map((x: any) => applyEmbeddingPrefix(x.content, 'document', this.cfg)),
+        { signal },
+      );
       let ok = 0;
       for (let i = 0; i < items.length; i += 1) {
         const v = vectors[i];
         if (!v || !v.length) continue;
-        dbm.updateMemory(this.db, items[i].id, { vector: client.toBlob(v) });
+        commitMemoryVector(this.db, items[i].id, client.toBlob(v), this.cfg);
         ok += 1;
       }
       return ok;

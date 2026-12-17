@@ -29,7 +29,12 @@ const dbmod = require('./src/db');
 const {
   formatRecallBlock,
   InjectLedger,
-  pickUserInputs,
+  FollowupCarry,
+  pickUserInputDetails,
+  carryIdentityOf,
+  personaIdOf,
+  followupCarrySettings,
+  isFollowupText,
   textOf,
   makeContextMessage,
 } = require('./src/inject');
@@ -66,6 +71,8 @@ const Config = z.object({
   autoRecall: bool(true, true), capture: bool(true, true), debug: bool(false, true),
   recallTopK: number(12, true, true, 1, 50), recallTokenBudget: number(1200, true, true, 100, 12000),
   recallMinScore: number(0.15, true, false, 0, 1), recallDedupTurns: number(3, false, true, 0, 100),
+  recallFollowupCarry: bool(false, true), recallFollowupTtlSec: number(300, true, true, 1, 86400),
+  recallFollowupMaxChars: number(24, true, true, 1, 200), recallSingleCjkSubstring: bool(true, true),
   recallScope: text('session-first', true), injectSource: text('livingmemory'),
   extractTriggerTurns: number(20, true, true, 1, 500), extractMaxMessages: number(80, true, true, 1, 1000),
   extractMaxBufferChars: number(12000), extractOnCompaction: bool(true), atomMaxChars: number(60),
@@ -81,6 +88,7 @@ const Config = z.object({
   embeddingBaseUrl: text('https://api.siliconflow.cn/v1', true), embeddingModel: text('BAAI/bge-m3', true),
   embeddingDim: number(1024), embeddingApiKeyRef: text('LM_EMBED_KEY', true).role('credential-ref'),
   embeddingBatch: number(16, true, true, 1, 128), embeddingTimeoutMs: number(30000, true, true, 100, 120000),
+  embeddingQueryPrefix: text('', true), embeddingDocumentPrefix: text('', true),
   rerank: bool(true, true), rerankBaseUrl: text('https://api.siliconflow.cn/v1', true),
   rerankModel: text('BAAI/bge-reranker-v2-m3', true), rerankApiKeyRef: text('LM_RERANK_KEY', true).role('credential-ref'),
   rerankTopN: number(20, true, true, 1, 100), rerankCandidateK: number(30, true, true, 2, 200),
@@ -917,36 +925,106 @@ function apply(ctx: any, rawConfig: any = {}) {
 
   // ── 自动召回注入（agent/pre-step，根作用域事件）───────────────
   const ledger = new InjectLedger(cfg.recallDedupTurns);
+  const followupCarry = new FollowupCarry();
   if (cfg.role === 'host' && cfg.autoRecall && typeof ctx.on === 'function') {
     const handler = async (payload: any, next: any) => {
       const decision = await next();
       if (!decision || decision.kind !== 'enter') return decision;
       if (payload?.signal?.aborted === true) return decision;
-      const sid = splitSession(payload?.agent?.session);
-      if (!sessionModes.sessionModeCapabilities(sessionModeFor(payload?.agent?.session)).inject) return decision;
+      const session = payload?.agent?.session;
+      const sid = splitSession(session);
+      refreshConfig();
+      if (!sessionModes.sessionModeCapabilities(sessionModeFor(session)).inject) {
+        if (sid) followupCarry.clearSession(sid);
+        return decision;
+      }
+      if (!followupCarrySettings(cfg).enabled) followupCarry.clearAll();
+      let hadUserInput = false;
       try {
-        const inputs = pickUserInputs(decision.messages);
-        if (!inputs.length) return decision;
+        const details = pickUserInputDetails(decision.messages);
+        if (!details.length) return decision;
+        hadUserInput = true;
+        const inputs = details.map((item: any) => item.text);
         const query = inputs.join('\n').slice(0, 2000);
+        // 仅使用显式身份字段；同一轮多输入的 sender 缺失/冲突时不携带，也不沿用旧锚点。
+        const senderIds = details.map((item: any) => item.senderId);
+        const sameSender = senderIds.every((id: any) => id === senderIds[0]);
+        let carryIdentity: any = null;
+        if (sameSender) {
+          carryIdentity = carryIdentityOf({
+            sessionId: sid,
+            personaId: personaIdOf({ payload, session, cfg }),
+            senderId: senderIds[0],
+          });
+          followupCarry.clearSessionExcept(carryIdentity);
+        } else if (sid) {
+          followupCarry.clearSession(sid);
+        }
         const started = Date.now();
         const res = await searchMemory(query, sid, cfg.recallTopK);
         // 检索可能跨网络等待；若等待期间切到禁用，不再记录或注入本次结果。
-        if (sessionModeFor(payload?.agent?.session) === 'disabled') return decision;
-        const recent = sid ? ledger.recentIds(sid) : new Set();
-        const hits = (res.hits || []).filter((h: any) => h.id && !recent.has(h.id));
+        const followup = followupCarrySettings(cfg);
+        if (!followup.enabled) followupCarry.clearAll();
+        const capsAfter = sessionModes.sessionModeCapabilities(sessionModeFor(session));
+        if (!capsAfter.inject) {
+          if (sid) followupCarry.clearSession(sid);
+          return decision;
+        }
+        const recent = sid ? ledger.recentIds(sid) : new Set<number>();
+        const hits: any[] = (res.hits || []).filter((h: any) => h.id && !recent.has(h.id));
+        const topK = Math.max(1, Math.floor(Number(cfg.recallTopK) || 12));
+        if (followup.enabled && carryIdentity) {
+          if (hits.length < topK && isFollowupText(query, followup.maxChars)) {
+            // 需要携带时：无论命中/失效/过期都只消费一次；成功承接后本轮不写新锚点（禁止链式携带）。
+            const anchor = followupCarry.consume(carryIdentity, {
+              ttlSec: followup.ttlSec,
+              nowSec: Date.now() / 1000,
+            });
+            let restored = false;
+            if (anchor) {
+              const recallMod = mod('recall');
+              if (modOk(recallMod) && typeof recallMod.resolveFollowupAnchor === 'function') {
+                const anchorHit = recallMod.resolveFollowupAnchor(db, {
+                  memoryId: anchor.memoryId,
+                  identity: anchor.identity,
+                  scope: cfg.recallScope || 'session-first',
+                  recentIds: recent,
+                });
+                if (anchorHit) {
+                  restored = true;
+                  if (!hits.some((h: any) => Number(h.id) === Number(anchorHit.id))) hits.push(anchorHit);
+                }
+              }
+            }
+            // 只有“本轮确实承接了上一条 anchor”才禁止本轮结果成为下轮锚点；
+            // 没取到/已过期/校验拒绝而没有发生承接时，本轮仍按普通结果更新（绝不把旧 id 传下去）。
+            if (!restored) {
+              if (hits.length > 0) followupCarry.remember(carryIdentity, hits[0].id, Date.now() / 1000);
+              else followupCarry.clear(carryIdentity);
+            }
+          } else if (hits.length > 0) {
+            // 普通轮：只留下本轮正常召回的首条；下轮若携带也只消费这一条。
+            followupCarry.remember(carryIdentity, hits[0].id, Date.now() / 1000);
+          } else {
+            followupCarry.clear(carryIdentity);
+          }
+        }
         const block = formatRecallBlock(hits, { tokenBudget: cfg.recallTokenBudget, nowSec: Date.now() / 1000 });
         if (!block.text) return decision;
         if (sid) ledger.record(sid, payload?.turn ?? 0, hits.map((h: any) => h.id));
-        try {
-          db.prepare('INSERT INTO recall_log(session_id, query, hit_count, injected_chars, top_score, created_at) VALUES(?,?,?,?,?,?)')
-            .run(sid, query.slice(0, 500), hits.length, block.chars, Number(hits[0]?.score ?? 0), Date.now() / 1000);
-        } catch { /* 遥测失败不影响注入 */ }
+        if (capsAfter.write) {
+          try {
+            db.prepare('INSERT INTO recall_log(session_id, query, hit_count, injected_chars, top_score, created_at) VALUES(?,?,?,?,?,?)')
+              .run(sid, query.slice(0, 500), hits.length, block.chars, Number(hits[0]?.score ?? 0), Date.now() / 1000);
+          } catch { /* 遥测失败不影响注入 */ }
+        }
         log.debug(`[livingmemory] recall ${hits.length} hits, ${block.chars} chars, ${Date.now() - started}ms`);
         return {
           ...decision,
           messages: [...decision.messages, makeContextMessage(block.text, { kind: 'livingmemory', form: 'recall' })],
         };
       } catch (e: any) {
+        if (hadUserInput && sid) followupCarry.clearSession(sid);
         log.warn(`[livingmemory] 自动召回失败（已跳过）: ${e?.message || e}`);
         return decision;
       }

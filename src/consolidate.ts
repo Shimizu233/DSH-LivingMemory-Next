@@ -51,6 +51,27 @@ const ALL_POLARITY_MARKERS: readonly string[] = Object.freeze(
 const NEGATIVE_MARKERS: readonly string[] = Object.freeze(
   Object.values(POLARITY_CONCEPTS).flatMap((group: any) => group.negative),
 );
+// 宾语级偏好判定的修饰词：主语侧只剔时间/语气修饰，保留「谁」；宾语侧只剥
+// 频率副词和摄入动词/冷热修饰，保留「对什么」。这些不是穷举的 NLP 模型，只把
+// 常见的口语改写（平时/每天早上/饮用/享用/热茶）归一到同一主语和同一宾语。
+const PREFERENCE_SUBJECT_NOISE: readonly string[] = Object.freeze([
+  '一直以来', '现在', '现如今', '如今', '目前', '当前', '平时', '平常', '平素', '平日', '往常',
+  '通常', '一般', '向来', '一向', '一直', '始终', '过去', '以前', '之前', '从前', '原来', '原本',
+  '本来', '曾经', '最近', '近来', '当下', '今天', '昨天', '明天', '每天', '每日', '天天', '每周',
+  '每月', '每年', '早上', '早晨', '上午', '中午', '下午', '傍晚', '晚上', '夜里', '深夜', '凌晨',
+  '白天', '周末', '工作日', '节假日', '小时候', '长大后', '其实', '实际上', '事实上', '说实话',
+  '老实说', '总的来说', '总体而言', '一般来说', '依然', '仍然', '依旧', '照样', '总是', '经常',
+  '常常', '十分', '非常', '特别', '比较', '相当', '超级', '格外', '确实', '的确', '但是', '不过',
+  '可是', '而且', '并且', '本人', '也', '都', '还', '又', '很', '挺', '太', '总', '常', '再',
+  '就', '才', '只', '偏', '却', '竟', '倒', '真', '蛮', '最', '更', '但', '而',
+]);
+const PREFERENCE_OBJECT_ADVERBS: readonly string[] = Object.freeze([
+  '经常', '常常', '总是', '通常', '一般', '平时', '平常', '每天', '一直', '还是', '不再', '也', '都',
+  '再', '又', '还', '很', '非常', '特别', '比较',
+]);
+const INGESTION_VERB_RE = /^(?:饮用|享用|品饮|品尝|食用|喝|饮|吃)/u;
+const OBJECT_TEMPERATURE_RE = /^(?:滚烫|热乎乎|热腾腾|冰凉|温热|热|冷|冰|凉|温|烫)+/u;
+const OBJECT_TAIL_PARTICLE_RE = /(?:了|啦|吧|呢|啊|呀|哦|嘛|咯|喽|哈|喔|的)+$/u;
 
 const noopLogger: any = { debug() {}, info() {}, warn() {}, error() {} };
 
@@ -174,6 +195,72 @@ function polarityMarkers(text: any) {
   return { positive, negative };
 }
 
+function alternation(words: readonly string[]) {
+  return [...words].sort((a: string, b: string) => b.length - a.length).join('|');
+}
+
+/** 极性词出现的位置：负向标记优先，且同一位置优先匹配更长的标记（「不喜欢」不拆成「喜欢」）。 */
+function polarityHits(text: any) {
+  const source = String(text || '');
+  const hits: any[] = [];
+  for (const [concept, group] of Object.entries(POLARITY_CONCEPTS)) {
+    const entries: any[] = [];
+    for (const marker of group.negative) entries.push({ marker, polarity: 'negative' });
+    for (const marker of group.positive) entries.push({ marker, polarity: 'positive' });
+    entries.sort((x: any, y: any) => y.marker.length - x.marker.length);
+    const re = new RegExp(entries.map((entry: any) => entry.marker).join('|'), 'gu');
+    let match: any;
+    while ((match = re.exec(source)) !== null) {
+      const entry = entries.find((item: any) => item.marker === match[0]);
+      if (!entry) continue;
+      hits.push({
+        concept,
+        polarity: entry.polarity,
+        marker: match[0],
+        index: match.index,
+        end: re.lastIndex,
+      });
+    }
+  }
+  return hits;
+}
+
+/** 极性词左侧 → 主语：去掉时间、频率、语气修饰，不把「平时/每天早上」当成主体。 */
+function normalizePreferenceSubject(left: any) {
+  let rest = String(left || '').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
+  rest = rest.replace(new RegExp(alternation(PREFERENCE_SUBJECT_NOISE), 'gu'), '');
+  return rest.replace(/^的+|的+$/gu, '');
+}
+
+/** 极性词右侧 → 宾语：截到当前分句，去掉句末语气/体标记、频率副词、摄入动词和冷热修饰。 */
+function normalizePreferenceObject(right: any) {
+  let rest = String(right || '').split(/[，,。.！!？?；;\n\r]|但是|不过|可是|而是|但|却/u)[0] || '';
+  rest = rest.replace(/[\s\p{P}\p{S}]/gu, '');
+  rest = rest.replace(OBJECT_TAIL_PARTICLE_RE, '');
+  rest = rest.replace(new RegExp(`^(?:${alternation(PREFERENCE_OBJECT_ADVERBS)})+`, 'u'), '');
+  rest = rest.replace(INGESTION_VERB_RE, '');
+  rest = rest.replace(OBJECT_TEMPERATURE_RE, '');
+  return rest.replace(OBJECT_TAIL_PARTICLE_RE, '');
+}
+
+/** 「喜欢/讨厌」等偏好极性的宾语归一化结果，用来比较两句话是不是在说同一件事。 */
+function preferenceTargets(text: any) {
+  const source = String(text || '');
+  const out: any[] = [];
+  for (const hit of polarityHits(source)) {
+    if (hit.concept !== 'like') continue;
+    const object = normalizePreferenceObject(source.slice(hit.end));
+    if (!object) continue;
+    out.push({
+      polarity: hit.polarity,
+      marker: hit.marker,
+      subject: normalizePreferenceSubject(source.slice(0, hit.index)),
+      object,
+    });
+  }
+  return out;
+}
+
 /**
  * 提取文本里的数字及其「是否有量词/时间语境」。
  * @returns {Array<{value:string, contextual:boolean}>}
@@ -200,6 +287,7 @@ function numbersWithContext(text: any) {
  * @param {Record<string, any>} row
  * @param {Map<number, Record<string, any>>} [cache]
  * @returns {{tokens:Set<string>, bigrams:Set<string>, entities:string[], polarity:Record<string, any>,
+ *            preferenceTargets:Array<{polarity:string,marker:string,subject:string,object:string}>,
  *            core:Set<string>, text:string, skeleton:string, numbers:string}}
  */
 function rowFeatures(row: any, cache: any) {
@@ -224,6 +312,7 @@ function rowFeatures(row: any, cache: any) {
     entities,
     canonicalEntities,
     polarity,
+    preferenceTargets: preferenceTargets(text),
     core,
     text,
     // 去掉数字与标点/空白后的骨架：只有骨架完全相同才允许判「数值冲突」
@@ -268,10 +357,29 @@ function detectContradiction(a: any, b: any, { minOverlap = 0.5, cache = null }:
   const sharedEntities = fa.canonicalEntities.filter((entity: any) => entity && fb.canonicalEntities.includes(entity));
   const sharedCore = [...fa.core].filter((token: any) => fb.core.has(token));
 
-  // 2) 极性冲突：同一概念相反极性 + 共享核心内容词（说明在说同一件事）
+  // 2a) 偏好宾语的明确对撞：只看极性词后的宾语（以及归一化后的主语）。
+  // 「用户平时喜欢饮用热茶」与「用户现在平时不喜欢喝茶了」的动词/冷热修饰不同，
+  // 但去掉修饰后都是「用户 · 茶」；「用户·茶」和「用户·咖啡」、不同主语则不会命中。
+  const preferenceConflict = fa.preferenceTargets.some((x: any) => fb.preferenceTargets.some(
+    (y: any) => x.polarity !== y.polarity && x.subject === y.subject && x.object === y.object,
+  ));
+  if (preferenceConflict) {
+    return { contradicts: true, reason: 'polarity:like', entity: sharedEntities[0] || null };
+  }
+
+  // 2) 极性冲突：同一概念相反极性 + 共享核心内容词（说明在说同一件事）。
+  // 原始 tokens 里含有极性词本身（如两边都切出「喜欢」），词面 Jaccard 会偏高；
+  // 这里再要求去掉极性词/实体后的核心词集合存在覆盖关系（同词或词面包含，容忍
+  // 「喝茶」/「茶」这类切分差异）：若两边各有对方没有的核心内容（例如「喜欢喝茶」
+  // 对「不喜欢喝咖啡」），说的是两件事，不算互斥。
+  // 只收窄误判，不改变原有阈值语义。
   if (sharedCore.length) {
     const overlap = jaccard(fa.tokens, fb.tokens);
-    if (sharedEntities.length || overlap >= minOverlapValue) {
+    const covers = (from: any, to: any) => [...from].every((token: any) => [...to].some(
+      (other: any) => other === token || other.includes(token) || token.includes(other),
+    ));
+    const coreContained = covers(fa.core, fb.core) || covers(fb.core, fa.core);
+    if (coreContained && (sharedEntities.length || overlap >= minOverlapValue)) {
       for (const [concept, group] of Object.entries(POLARITY_CONCEPTS)) {
         const aPositive = fa.polarity.positive.some((marker: any) => group.positive.includes(marker));
         const aNegative = fa.polarity.negative.some((marker: any) => group.negative.includes(marker));
@@ -384,7 +492,61 @@ function consolidateUnsafe(db: any, cfg: any = {}, { nowSec, limit, logger, dryR
   // 相似度高的先处理，避免先把弱相似对合并掉、强重复反而留下两条
   pairs.sort((x: any, y: any) => y.similarity.similarity - x.similarity.similarity);
 
-  for (const { a, b, similarity } of pairs) {
+  const pairKeyOf = (a: any, b: any) => (Number(a.id) < Number(b.id)
+    ? `${a.id}-${b.id}`
+    : `${b.id}-${a.id}`);
+  const resolvedContradictions = new Set<string>();
+
+  // 先对候选对裁定矛盾，再谈近重复。向量完全相同、importance 又是旧条更高时，
+  // 「不喜欢」会被 pickKeeper 当作重复里的低价值一方归档，所以矛盾必须优先。
+  // 这里不能依赖后面的 entityIndex：没有 entities 的反义对根本不会进入索引。
+  for (const pair of pairs) {
+    pair.verdict = null;
+    if (String(pair.a.atom_type) !== String(pair.b.atom_type)) continue;
+    const verdict = detectContradiction(pair.a, pair.b, { minOverlap, cache: precomputed });
+    if (verdict.contradicts) pair.verdict = verdict;
+  }
+
+  // 矛盾落账的唯一入口（候选对与后面的实体邻居扫描共用）：同一对只裁定一次，
+  // 已归档的行不再写第二次；矛盾只标旧条 superseded、保留指向新条的血缘，不计入 merged。
+  const applyContradiction = (a: any, b: any, verdict: any) => {
+    const pairKey = pairKeyOf(a, b);
+    if (resolvedContradictions.has(pairKey)) return;
+    resolvedContradictions.add(pairKey);
+    if (supersededIds.has(a.id) || supersededIds.has(b.id)) return;
+    // 新的留下，旧的标 superseded（同需求：新旧并存但旧标 superseded）
+    const older = Number(a.created_at || 0) <= Number(b.created_at || 0) ? a : b;
+    const newer = older.id === a.id ? b : a;
+    const meta = older.meta && typeof older.meta === 'object' ? { ...older.meta } : {};
+    meta.superseded_by = newer.id;
+    meta.superseded_at = now;
+    meta.supersede_reason = verdict.reason || 'contradiction';
+    if (verdict.entity) meta.superseded_entity = verdict.entity;
+    supersededIds.add(older.id);
+    result.superseded += 1;
+    if (result.details.contradictions.length < DETAIL_LIMIT) {
+      result.details.contradictions.push({
+        old: older.id,
+        new: newer.id,
+        reason: verdict.reason,
+        entity: verdict.entity,
+      });
+    }
+    if (dryRun) return;
+    try {
+      dbm.updateMemory(db, older.id, { status: 'superseded', meta });
+    } catch (e: any) {
+      log.warn(`[consolidate] 矛盾标记失败 ${older.id}: ${e.message}`);
+    }
+  };
+
+  for (const pair of pairs) {
+    if (pair.verdict) applyContradiction(pair.a, pair.b, pair.verdict);
+  }
+
+  for (const { a, b, similarity, verdict } of pairs) {
+    // 矛盾对已经由上面的分支处理（或一方已被更早的矛盾归档）：绝不进入 duplicate 合并。
+    if (verdict) continue;
     const isDuplicate = similarity.similarity >= dedupeThreshold;
     if (!isDuplicate) {
       if (result.details.similarPairs.length < DETAIL_LIMIT) {
@@ -453,7 +615,7 @@ function consolidateUnsafe(db: any, cfg: any = {}, { nowSec, limit, logger, dryR
   const maxGroup = Math.max(2, num(cfg.contradictMaxGroup, 60));
   const maxPairs = Math.max(0, num(cfg.contradictMaxPairs, 5000));
   const contradictionPairs: any = [];
-  const seenPair = new Set();
+  const seenPair = new Set<string>(resolvedContradictions);
   let comparisons = 0;
   for (const [, allMembers] of entityIndex) {
     if (allMembers.length < 2) continue;
@@ -466,7 +628,7 @@ function consolidateUnsafe(db: any, cfg: any = {}, { nowSec, limit, logger, dryR
         const a = members[i];
         const b = members[j];
         if (supersededIds.has(a.id) || supersededIds.has(b.id)) continue;
-        const pairKey = a.id < b.id ? `${a.id}-${b.id}` : `${b.id}-${a.id}`;
+        const pairKey = pairKeyOf(a, b);
         if (seenPair.has(pairKey)) continue;
         seenPair.add(pairKey);
         if (String(a.atom_type) !== String(b.atom_type)) continue;
@@ -481,31 +643,7 @@ function consolidateUnsafe(db: any, cfg: any = {}, { nowSec, limit, logger, dryR
   }
 
   for (const { a, b, verdict } of contradictionPairs) {
-    if (supersededIds.has(a.id) || supersededIds.has(b.id)) continue;
-    // 新的留下，旧的标 superseded（同需求：新旧并存但旧标 superseded）
-    const older = Number(a.created_at || 0) <= Number(b.created_at || 0) ? a : b;
-    const newer = older.id === a.id ? b : a;
-    const meta = older.meta && typeof older.meta === 'object' ? { ...older.meta } : {};
-    meta.superseded_by = newer.id;
-    meta.superseded_at = now;
-    meta.supersede_reason = verdict.reason || 'contradiction';
-    if (verdict.entity) meta.superseded_entity = verdict.entity;
-    supersededIds.add(older.id);
-    result.superseded += 1;
-    if (result.details.contradictions.length < DETAIL_LIMIT) {
-      result.details.contradictions.push({
-        old: older.id,
-        new: newer.id,
-        reason: verdict.reason,
-        entity: verdict.entity,
-      });
-    }
-    if (dryRun) continue;
-    try {
-      dbm.updateMemory(db, older.id, { status: 'superseded', meta });
-    } catch (e: any) {
-      log.warn(`[consolidate] 矛盾标记失败 ${older.id}: ${e.message}`);
-    }
+    applyContradiction(a, b, verdict);
   }
 
   // 语义边补齐：同实体邻居连边 + 「相近但不重复」连 similar_to
