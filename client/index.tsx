@@ -149,6 +149,9 @@ const zh = {
   boardHint: '会话右侧标签 → 看板地址',
 
   sessionControl: '记忆注入',
+  sessionControlEnabled: '记忆注入 · 读写',
+  sessionControlInjectOnly: '记忆注入 · 仅注入',
+  sessionControlDisabled: '注入已关闭',
   sessionEnabled: '启用',
   sessionInjectOnly: '仅注入',
   sessionDisabled: '禁用',
@@ -287,6 +290,9 @@ const en: Dict = {
   boardHint: 'Conversation tab → dashboard address',
 
   sessionControl: 'Memory injection',
+  sessionControlEnabled: 'Memory · Read & write',
+  sessionControlInjectOnly: 'Memory · Inject only',
+  sessionControlDisabled: 'Memory off',
   sessionEnabled: 'Enabled',
   sessionInjectOnly: 'Inject only',
   sessionDisabled: 'Disabled',
@@ -1594,6 +1600,13 @@ function sessionModeLabel(t: Translate, mode: ClientSessionMode): string {
   return t('sessionEnabled');
 }
 
+/** 与新版 wincu 一致：状态由文字表达，不再用启用底色/边框强调。 */
+function sessionControlLabel(t: Translate, mode: ClientSessionMode): string {
+  if (mode === 'inject-only') return t('sessionControlInjectOnly');
+  if (mode === 'disabled') return t('sessionControlDisabled');
+  return t('sessionControlEnabled');
+}
+
 function MemoryIcon(): any {
   return jsxs('svg', {
     viewBox: '0 0 20 20', 'aria-hidden': true, focusable: false,
@@ -1608,18 +1621,15 @@ function MemoryIcon(): any {
 
 const SESSION_CONTROL_CSS = `
 .lm-session{position:relative;display:inline-flex;align-items:center;font-family:var(--dsw-font-family)}
-.lm-session-pill{display:inline-flex;align-items:center;height:28px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);overflow:hidden;transition:background .15s,border-color .15s,color .15s}
-.lm-session-pill[data-mode=enabled],.lm-session-pill[data-mode=inject-only]{background:var(--dsw-alias-state-business-tertiary);border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}
-.lm-session-pill[data-mode=inject-only]{border-style:dashed}
+.lm-session-pill{display:inline-flex;align-items:center;height:30px;background:transparent;color:var(--dsw-alias-label-secondary)}
 .lm-session-pill[data-busy=true]{opacity:.65}
 .lm-session-toggle,.lm-session-chevron{display:inline-flex;align-items:center;gap:5px;height:100%;border:0;background:transparent;color:inherit;font:500 13px/20px var(--dsw-font-family);cursor:pointer;white-space:nowrap}
-.lm-session-toggle{padding:0 8px 0 10px}
-.lm-session-chevron{padding:0 7px 0 4px;border-left:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+.lm-session-toggle{padding:0 7px}
+.lm-session-chevron{padding:0 6px 0 1px}
 .lm-session-toggle:hover:enabled,.lm-session-chevron:hover:enabled{background:var(--dsw-alias-interactive-bg-hover)}
 .lm-session-toggle:disabled,.lm-session-chevron:disabled{opacity:.45;cursor:not-allowed}
 .lm-session-toggle svg{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 .lm-session-chevron svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.lm-session-current{font-size:11px;font-weight:600;padding:0 5px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent)}
 .lm-session-menu{position:absolute;left:0;bottom:calc(100% + 7px);width:264px;max-width:calc(100vw - 48px);padding:5px;border:1px solid var(--dsw-alias-border-l3);border-radius:10px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);z-index:40}
 .lm-session-item{display:grid;grid-template-columns:18px minmax(0,1fr);gap:7px;width:100%;padding:8px 7px;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;font:13px/18px var(--dsw-font-family);cursor:pointer}
 .lm-session-item:hover,.lm-session-item[aria-pressed=true]{background:var(--dsw-alias-interactive-bg-hover)}
@@ -1754,8 +1764,7 @@ function SessionModeControl(props: any): any {
             onClick: () => { void changeMode(mode === 'disabled' ? 'enabled' : 'disabled'); },
             children: [
               jsx(MemoryIcon, {}),
-              jsx('span', { children: t('sessionControl') }),
-              mode === 'inject-only' ? jsx('span', { className: 'lm-session-current', children: t('sessionInjectOnly') }) : null,
+              jsx('span', { children: sessionControlLabel(t, mode) }),
             ],
           }),
           jsx('button', {

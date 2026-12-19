@@ -146,12 +146,19 @@ test('conversation.view registration is present', () => {
 test('session control exposes three modes with keyboard-friendly group semantics', () => {
   const source = fs.readFileSync(SOURCE_FILE, 'utf8');
   assert.match(source, /sessionControl:\s*'记忆注入'/);
+  assert.match(source, /sessionControlEnabled:\s*'记忆注入 · 读写'/);
+  assert.match(source, /sessionControlInjectOnly:\s*'记忆注入 · 仅注入'/);
+  assert.match(source, /sessionControlDisabled:\s*'注入已关闭'/);
   assert.match(source, /sessionInjectOnly:\s*'仅注入'/);
   assert.match(source, /sessionDisabled:\s*'禁用'/);
   assert.match(source, /role:\s*'switch'/);
   assert.match(source, /role:\s*'group'/);
   assert.match(source, /'aria-pressed':\s*mode === option\.mode/);
   assert.match(source, /'data-livingmemory-session':\s*mode/);
+  assert.match(source, /children:\s*sessionControlLabel\(t, mode\)/, 'the trigger text must describe the current mode');
+  assert.match(source, /\.lm-session-pill\{[^}]*background:transparent/, 'the container stays transparent in every mode');
+  assert.doesNotMatch(source, /\.lm-session-pill\[data-mode=(?:enabled|inject-only)\]/, 'no enabled highlight may remain');
+  assert.doesNotMatch(source, /lm-session-current/, 'the old inject-only highlight badge must be removed');
   assert.doesNotMatch(source, /role:\s*'menuitemradio'/, 'plain buttons in a group keep Tab navigation valid');
 });
 
