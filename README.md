@@ -43,9 +43,9 @@ LivingMemory 是一个本地长期记忆插件。它从对话中提炼记忆，�
 1. 打开本仓库的 **Releases** 页面，下载 ZIP，以及同名 `.sha256` 校验文件。发布文件命名为：
 
    ```text
-   dsh-livingmemory-next-0.5.5-win32-x64.zip
-   dsh-livingmemory-next-0.5.5-win32-x64.zip.sha256
-   dsh-livingmemory-next-0.5.5-win32-x64.json
+   dsh-livingmemory-next-0.5.6-win32-x64.zip
+   dsh-livingmemory-next-0.5.6-win32-x64.zip.sha256
+   dsh-livingmemory-next-0.5.6-win32-x64.json
    ```
 
 2. 按 `.sha256` 文件校验 ZIP 的 SHA256，然后解压到一个长期保留的目录，例如 `~/dsh-plugins/dsh-livingmemory-next/`。不要解压到临时目录，因为 DSH 会从该目录加载插件。
