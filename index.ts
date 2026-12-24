@@ -1136,11 +1136,15 @@ function apply(ctx: any, rawConfig: any = {}) {
     }
 
     try {
-      ctx.on('session/end', (session: any) => {
+      const onSessionTeardown = (reason: string) => (session: any) => {
         const sid = splitSession(session);
         if (sessionModeFor(session) !== 'enabled') return;
-        if (sid && typeof kickExtract === 'function') kickExtract(sid, { force: true, reason: 'session-end' });
-      });
+        // kickExtract 已有会话级并发去重，ex.run 在无待抽取消息时直接跳过；
+        // 旧事件名 session/end 与 DSH 实际派发的 session/disposed 重叠触发也安全。
+        if (sid && typeof kickExtract === 'function') kickExtract(sid, { force: true, reason });
+      };
+      ctx.on('session/end', onSessionTeardown('session-end'));
+      ctx.on('session/disposed', onSessionTeardown('session-disposed'));
     } catch { /* ignore */ }
   }
 
