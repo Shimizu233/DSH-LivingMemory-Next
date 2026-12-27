@@ -15,15 +15,22 @@ function readManifest() {
   return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 }
 
-test('engines.dsh 声明同时覆盖旧版下限与 0.4.0-alpha.1，并与 README 同步', () => {
+test('engines.dsh 与 peerDependencies 宽范围声明和 lock、README 保持一致', () => {
   const manifest = readManifest();
   const range = manifest.engines.dsh;
-  assert.equal(range, '^0.2.3-alpha.3 || ^0.3.0-rc.1 || ^0.4.0-alpha.1');
+  assert.equal(range, '>=0.2.3-alpha.3');
+  assert.equal(manifest.peerDependencies['@deepseek-ai/cordis'], '^4.2.0-alpha.2');
+  assert.equal(manifest.peerDependencies['@deepseek-ai/schemastery'], '^3.20.0-alpha.2');
+
+  const lock = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package-lock.json'), 'utf8'));
+  assert.equal(lock.packages[''].engines.dsh, range);
+  assert.deepEqual(lock.packages[''].peerDependencies, manifest.peerDependencies);
 
   const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
   assert.ok(readme.includes(`DeepSeek Harness \`${range}\``), 'README 环境要求必须与 engines.dsh 一致');
   assert.ok(readme.includes(`\`engines.dsh\` 声明为 \`${range}\``), 'README 兼容性小节必须与 engines.dsh 一致');
   assert.ok(readme.includes('| `0.4.0-alpha.1` |'), 'README 兼容列表必须列出 0.4.0-alpha.1');
+  assert.ok(readme.includes('| `0.4.0-rc.1` |'), 'README 兼容列表必须列出 0.4.0-rc.1');
 });
 
 test('session/disposed 在低于触发阈值时触发补抽，禁用会话不补抽', async () => {

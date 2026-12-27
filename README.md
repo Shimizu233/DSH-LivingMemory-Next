@@ -17,7 +17,7 @@ LivingMemory 是一个本地长期记忆插件。它从对话中提炼记忆，�
 
 ## 环境要求
 
-- DeepSeek Harness `^0.2.3-alpha.3 || ^0.3.0-rc.1 || ^0.4.0-alpha.1`
+- DeepSeek Harness `>=0.2.3-alpha.3`
 - Node.js `>=22.5`
 - 支持 `node:sqlite` 与 FTS5 的运行环境
 
@@ -25,7 +25,7 @@ LivingMemory 是一个本地长期记忆插件。它从对话中提炼记忆，�
 
 ## 兼容性
 
-`engines.dsh` 声明为 `^0.2.3-alpha.3 || ^0.3.0-rc.1 || ^0.4.0-alpha.1`。当前兼容列表如下：
+`engines.dsh` 声明为 `>=0.2.3-alpha.3`。当前兼容列表如下：
 
 | DSH 版本 | 状态 | 验证 |
 |---|---|---|
@@ -33,8 +33,9 @@ LivingMemory 是一个本地长期记忆插件。它从对话中提炼记忆，�
 | `0.2.3-alpha.4` | 支持 | 常规功能与宿主适配 |
 | `0.3.0-rc.1` | 支持 | 已适配模型目录、工具注册与三态控件 |
 | `0.4.0-alpha.1` | 支持 | 会话投影、模型目录、工具与提示词接口兼容 |
+| `0.4.0-rc.1` | 支持 | 覆盖 Cordis 4.3、schemastery 3.21 运行时依赖 |
 
-`^0.3.0-rc.1` 同时覆盖 `0.3.0` 后续预发布版本，`^0.4.0-alpha.1` 覆盖 `0.4.0` 预发布版本与后续 `0.4.x` 正式版本。未列出的预发布版本不做逐版验证保证；升级前仍应先阅读对应版本的升级指南。插件自身的 Node 要求为 `>=22.5`，但宿主内核要求优先，例如 DSH `0.4.0-alpha.1` 要求 Node `^24.22.3 || >=26.13.1`。
+`>=0.2.3-alpha.3` 覆盖最低支持版本及其后的宿主版本（含预发布版本）；Cordis `^4.2.0-alpha.2` 与 schemastery `^3.20.0-alpha.2` 由宿主提供，不随插件重复打包。插件自身的 Node 要求为 `>=22.5`，但宿主内核要求优先，例如 DSH `0.4.0-rc.1` 要求 Node `^24.22.3 || >=26.13.1`。
 
 ## 安装
 
@@ -43,9 +44,9 @@ LivingMemory 是一个本地长期记忆插件。它从对话中提炼记忆，�
 1. 打开本仓库的 **Releases** 页面，下载 ZIP，以及同名 `.sha256` 校验文件。发布文件命名为：
 
    ```text
-   dsh-livingmemory-next-0.5.6-win32-x64.zip
-   dsh-livingmemory-next-0.5.6-win32-x64.zip.sha256
-   dsh-livingmemory-next-0.5.6-win32-x64.json
+   dsh-livingmemory-next-0.5.7-win32-x64.zip
+   dsh-livingmemory-next-0.5.7-win32-x64.zip.sha256
+   dsh-livingmemory-next-0.5.7-win32-x64.json
    ```
 
 2. 按 `.sha256` 文件校验 ZIP 的 SHA256，然后解压到一个长期保留的目录，例如 `~/dsh-plugins/dsh-livingmemory-next/`。不要解压到临时目录，因为 DSH 会从该目录加载插件。
