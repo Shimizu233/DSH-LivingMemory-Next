@@ -592,7 +592,7 @@ function apply(ctx: any, rawConfig: any = {}) {
         memoryId,
         text,
         cfg,
-        credentials: (() => { try { return ctx.credentials ?? null; } catch { return null; } })(),
+        credentials: credentialsSvc,
         logger: log,
       });
     } catch (e: any) {

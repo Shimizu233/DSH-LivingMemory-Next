@@ -31,6 +31,7 @@ test('engines.dsh 与 peerDependencies 宽范围声明和 lock、README 保持�
   assert.ok(readme.includes(`\`engines.dsh\` 声明为 \`${range}\``), 'README 兼容性小节必须与 engines.dsh 一致');
   assert.ok(readme.includes('| `0.4.0-alpha.1` |'), 'README 兼容列表必须列出 0.4.0-alpha.1');
   assert.ok(readme.includes('| `0.4.0-rc.1` |'), 'README 兼容列表必须列出 0.4.0-rc.1');
+  assert.ok(readme.includes('| `0.4.1-alpha.2` |'), 'README 兼容列表必须列出 0.4.1-alpha.2');
 });
 
 test('session/disposed 在低于触发阈值时触发补抽，禁用会话不补抽', async () => {
@@ -153,6 +154,75 @@ test('session/disposed 在低于触发阈值时触发补抽，禁用会话不补
     await new Promise((resolve) => server.close(resolve));
     if (previousEnv === undefined) delete process.env.LM_DISPOSED_TEST_KEY;
     else process.env.LM_DISPOSED_TEST_KEY = previousEnv;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('memory_write 向量写入通过可选注入的 credentials 服务解析密钥，不依赖根 ctx.credentials', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-embed-cred-test-'));
+  const dbPath = path.join(dir, 'memory.sqlite3');
+  let authHeaderSeen = null;
+
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      if (req.url === '/v1/embeddings') {
+        authHeaderSeen = req.headers.authorization || null;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ embedding: [0.5, 0.5, 0.5, 0.5] }] }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const port = server.address().port;
+
+  const { ctx, createAgent, dispose } = makeFakeCtx({
+    apiKey: 'injected-embed-secret',
+    hasCredentials: true,
+    hasWebServer: false,
+  });
+  Object.defineProperty(ctx, 'credentials', {
+    get() {
+      throw new Error('root ctx.credentials must not be accessed directly');
+    },
+  });
+
+  try {
+    plugin.apply(ctx, {
+      dataDir: dir,
+      dbPath,
+      capture: false,
+      autoRecall: false,
+      dashboard: false,
+      embedding: 'full',
+      embeddingBaseUrl: `http://127.0.0.1:${port}/v1`,
+      embeddingModel: 'test-embed',
+      embeddingDim: 4,
+      embeddingApiKeyRef: 'TEST_LM_EMBED_KEY',
+      rerank: false,
+      catchUpOnStart: false,
+      decaySweepIntervalMs: 0,
+      patrolEnabled: false,
+    });
+
+    const { agentReg } = createAgent('sess-embed-cred-test');
+    const writeTool = agentReg.tools.find((tool) => tool.name === 'memory_write');
+    assert.ok(writeTool, 'memory_write tool registered');
+    const result = await writeTool.execute({ content: '测试可选注入密钥写入向量', type: 'factual' });
+    assert.equal(result.ok, true);
+    assert.equal(result.embedded, true);
+    assert.equal(authHeaderSeen, 'Bearer injected-embed-secret');
+  } finally {
+    dispose();
+    await new Promise((resolve) => server.close(resolve));
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
